@@ -21,7 +21,7 @@ class JenkinsBridge:
         self.config=config
         self.settings=config.data["jenkins"]
         self.base=self.settings["api_url"].rstrip("/")
-        self.job="/job/secure-firmware-demo"
+        self.job="/job/secure-firmware-manual-demo"
         self.opener=build_opener(ProxyHandler({}),NoRedirect())
         self.lock=threading.RLock()
         self.runs={}
@@ -53,9 +53,11 @@ class JenkinsBridge:
 
     def check(self):
         info=self._json(self.job+"/api/json?tree=name,buildable")
-        return {"connected":True,"job":info.get("name","secure-firmware-demo"),"buildable":bool(info.get("buildable"))}
+        return {"connected":True,"job":info.get("name","secure-firmware-manual-demo"),"buildable":bool(info.get("buildable"))}
 
-    def start(self,scenario):
+    def start(self,scenario,commit_sha):
+        if not isinstance(commit_sha,str) or not re.fullmatch(r'[0-9a-f]{40}',commit_sha):
+            raise BridgeError('Enter the full 40-character manually pushed commit SHA')
         if scenario not in ("normal","high","api-error"):
             raise BridgeError("Unsupported demo scenario")
         with self.lock:
@@ -65,14 +67,14 @@ class JenkinsBridge:
             result,headers,_=self._request(self.job+"/buildWithParameters","POST",{
                 "REPOSITORY":d["github"]["account"]+"/"+d["github"]["repository"],"BRANCH":d["github"]["branch"],
                 "SIGN_REPORT":str(d["release"]["sign_scan_report"]).lower(),
-                "APPROVER":self.settings["approver"],"SCENARIO":scenario})
+                "APPROVER":self.settings["approver"],"SCENARIO":scenario,"COMMIT_SHA":commit_sha})
             location=headers.get("Location","")
             queue=re.search(r"/queue/item/(\d+)/?$",urlsplit(location).path)
             if result not in (200,201,202) or not queue:
                 raise BridgeError("Build may have been queued, but Jenkins did not return a usable queue item; inspect Jenkins before retrying")
             run=uuid.uuid4().hex
             self.runs[run]={"id":run,"queue":int(queue.group(1)),"build":None,"finished":False,
-                            "status":"QUEUED","scenario":scenario,"started":time.time()}
+                            "status":"QUEUED","scenario":scenario,"commit_sha":commit_sha,"started":time.time()}
             self.active=run
             if len(self.runs)>20:
                 for rid in list(self.runs)[:-20]: self.runs.pop(rid,None)
@@ -100,9 +102,11 @@ class JenkinsBridge:
             _,_,raw=self._request(path+"/consoleText")
             console=raw.decode("utf-8",errors="replace")
             stages={}
-            for i,stage in re.findall(r"DEMO_STAGE\|([0-6])\|(RUNNING|WAITING|COMPLETE)",console):
+            for i,stage in re.findall(r"DEMO_STAGE\|([0-7])\|(RUNNING|WAITING|COMPLETE)",console):
                 stages[i]=stage
             record["finished"]=not info["building"]
             record["status"]=str(info.get("result") or ("WAITING FOR APPROVAL" if stages.get("3")=="WAITING" else "RUNNING"))
-            return {**record,"console":console[-60000:],"stages":stages,
+            apis=[{"method":m,"path":path,"status":code} for m,path,code in re.findall(r"DEMO_API\|(GET|POST)\|([^|\r\n]+)\|(\d{3})",console)]
+            return {**record,"console":console[-60000:],"stages":stages,"apis":apis,
+                    "notification_ready":bool(record["finished"] and record["status"]=="SUCCESS" and stages.get("6")=="COMPLETE" and stages.get("7")=="COMPLETE" and ("DASHBOARD_NOTICE|APPROVED_DEMO_RELEASE|"+record["commit_sha"]) in console),
                     "build_url":self.settings["browser_url"].rstrip("/")+path+"/"}

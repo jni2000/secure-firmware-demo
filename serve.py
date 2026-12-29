@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 WEB = Path(__file__).resolve().parent / "web"
-VERSION = "2.0.0-ubuntu"
+VERSION = "2.1.0-manual-git"
 from local_config import Configuration, ConfigError
 from jenkins_api import JenkinsBridge, BridgeError
 from urllib.parse import parse_qs
@@ -33,10 +33,11 @@ class DemoHandler(SimpleHTTPRequestHandler):
     def end_headers(self):
         # All assets are local. Inline styles are required by the dashboard,
         # but inline scripts, embedding and all cross-origin traffic are blocked.
+        terminal_origin = self.server.config.data["terminal_gateway"]["browser_url"]
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
                          "img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; "
-                         "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+                         "base-uri 'none'; form-action 'self'; frame-ancestors 'none'; frame-src 'self' " + terminal_origin)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "DENY")
@@ -121,11 +122,11 @@ class DemoHandler(SimpleHTTPRequestHandler):
             size=int(self.headers.get("Content-Length",0))
             if not 0 < size <= 4096: raise ValueError()
             data=json.loads(self.rfile.read(size))
-            if not isinstance(data,dict) or set(data)!={"scenario"}: raise ValueError()
+            if not isinstance(data,dict) or set(data)!={"scenario","commit_sha"}: raise ValueError()
         except (ValueError, TypeError):
             self._json({"error":"Invalid request"},400)
             return
-        try: self._json(self.server.bridge.start(data["scenario"]),201)
+        try: self._json(self.server.bridge.start(data["scenario"],data["commit_sha"]),201)
         except Exception as exc: self._error(exc)
 
     def log_message(self, fmt, *args):

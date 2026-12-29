@@ -25,17 +25,17 @@
   },
   "development": {
     "host_label": "ubuntu-dev",
-    "ip": "192.168.1.100",
+    "ip": "127.0.0.1",
     "ssh_port": 22,
     "ssh_user": "developer",
-    "ssh_key_file": "secrets/development_ssh_key",
-    "known_hosts_file": "secrets/development_known_hosts"
+    "ssh_key_file": "terminal-secrets/developer_key",
+    "known_hosts_file": "terminal-secrets/developer_known_hosts"
   },
   "jenkins": {
     "enabled": true,
     "api_url": "http://jenkins:8080",
     "browser_url": "http://127.0.0.1:8080",
-    "job": "secure-firmware-demo",
+    "job": "secure-firmware-manual-demo",
     "user": "demo-operator",
     "api_token_file": "jenkins-secrets/api_token",
     "approver": "demo-operator"
@@ -45,7 +45,26 @@
     "sign_scan_report": true
   },
   "dashboard": {
-    "allowed_hosts": ["127.0.0.1", "localhost"],
-    "allowed_origins": ["http://127.0.0.1:8088", "http://localhost:8088"]
+    "allowed_hosts": [
+      "127.0.0.1",
+      "localhost"
+    ],
+    "allowed_origins": [
+      "http://127.0.0.1:8088",
+      "http://localhost:8088"
+    ]
+  },
+  "customer": {
+    "host_label": "ubuntu-customer",
+    "ip": "127.0.0.1",
+    "ssh_port": 22,
+    "ssh_user": "customer",
+    "ssh_key_file": "terminal-secrets/customer_key",
+    "known_hosts_file": "terminal-secrets/customer_known_hosts"
+  },
+  "terminal_gateway": {
+    "enabled": true,
+    "browser_url": "http://127.0.0.1:8090",
+    "access_token_file": "terminal-secrets/access_token"
   }
 }

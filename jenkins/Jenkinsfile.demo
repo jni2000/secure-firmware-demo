@@ -1,4 +1,4 @@
-// Actual local Jenkins execution. All vendor/GitHub operations below are synthetic.
+// Real Jenkins orchestration after an operator-reported manual Git push. Vendor operations are synthetic.
 // This pipeline never reads secret files, downloads protected code, signs or publishes software.
 pipeline {
     agent none
@@ -10,6 +10,7 @@ pipeline {
     parameters {
         string(name: 'REPOSITORY', defaultValue: 'demo/secure-firmware', description: 'Display-only repository')
         string(name: 'BRANCH', defaultValue: 'main', description: 'Display-only branch')
+        string(name: 'COMMIT_SHA', defaultValue: '', description: 'Full SHA of the manually pushed commit')
         booleanParam(name: 'SIGN_REPORT', defaultValue: true, description: 'Simulate signing report as well as firmware')
         string(name: 'APPROVER', defaultValue: '', description: 'Authorized Jenkins user/group, empty = Jenkins permissions apply')
         choice(name: 'SCENARIO', choices: ['normal', 'high', 'api-error'], description: 'Simulation scenario')
@@ -18,7 +19,12 @@ pipeline {
         stage('Commit & push') {
             steps {
                 echo 'DEMO_STAGE|0|RUNNING'
-                echo "SIMULATED GitHub push: ${params.REPOSITORY} / ${params.BRANCH}"
+                script {
+                    if (!(params.COMMIT_SHA ==~ /[0-9a-f]{40}/)) {
+                        error('Enter a full SHA for the manually pushed commit.')
+                    }
+                }
+                echo "Operator-reported manual Git push: ${params.REPOSITORY} / ${params.BRANCH} @ ${params.COMMIT_SHA}; not remotely verified"
                 sleep time: 2, unit: 'SECONDS'
                 echo 'DEMO_STAGE|0|COMPLETE'
             }
@@ -26,6 +32,7 @@ pipeline {
         stage('Trigger scan') {
             steps {
                 echo 'DEMO_STAGE|1|RUNNING'
+                echo 'DEMO_API|POST|/scans|202'
                 echo 'SIMULATED POST /scans -> 202 ACCEPTED'
                 sleep time: 2, unit: 'SECONDS'
                 echo 'DEMO_STAGE|1|COMPLETE'
@@ -35,15 +42,18 @@ pipeline {
             steps {
                 script {
                     echo 'DEMO_STAGE|2|RUNNING'
+                    echo 'DEMO_API|GET|/scans/demo|200'
                     echo 'SIMULATED GET /scans/demo -> QUEUED'
                     sleep time: 2, unit: 'SECONDS'
                     if (params.SCENARIO == 'api-error') {
+                        echo 'DEMO_API|GET|/scans/demo|503'
                         echo 'SIMULATED GET /scans/demo -> 503; retry'
                         sleep time: 2, unit: 'SECONDS'
                         error('Simulated scan service unavailable; release blocked')
                     }
                     echo 'SIMULATED GET /scans/demo -> RUNNING'
                     sleep time: 2, unit: 'SECONDS'
+                    echo 'DEMO_API|GET|/scans/demo/report|200'
                     echo 'SIMULATED GET /scans/demo/report -> 200 COMPLETED'
                     if (params.SCENARIO == 'high') {
                         error('Simulated high severity finding; release blocked')
@@ -73,6 +83,7 @@ pipeline {
         stage('Code signing') {
             steps {
                 echo 'DEMO_STAGE|4|RUNNING'
+                echo 'DEMO_API|POST|/sign|202'
                 echo 'SIMULATED PRiSM signing receipt (not a cryptographic signature)'
                 sleep time: 2, unit: 'SECONDS'
                 script {
@@ -94,9 +105,18 @@ pipeline {
         stage('Publish') {
             steps {
                 echo 'DEMO_STAGE|6|RUNNING'
+                echo 'DEMO_API|POST|/releases|201'
                 echo 'SIMULATED SODIACS publication — no software uploaded'
                 sleep time: 2, unit: 'SECONDS'
                 echo 'DEMO_STAGE|6|COMPLETE'
+            }
+        }
+        stage('Customer notification indicator') {
+            steps {
+                echo 'DEMO_STAGE|7|RUNNING'
+                echo "DASHBOARD_NOTICE|APPROVED_DEMO_RELEASE|${params.COMMIT_SHA}"
+                echo 'No email sent. Customer Git retrieval and build are manual and are not run by Jenkins.'
+                echo 'DEMO_STAGE|7|COMPLETE'
             }
         }
     }

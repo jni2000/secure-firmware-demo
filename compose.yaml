@@ -23,5 +23,21 @@ services:
       - jenkins_home:/var/jenkins_home
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
+  terminal-gateway:
+    build:
+      context: .
+      dockerfile: terminal/Dockerfile
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    network_mode: host
+    environment:
+      FIRMWARE_CONFIG: /config/config.json
+    volumes:
+      - ./runtime/config.json:/config/config.json:ro
+      - ./runtime/terminal-secrets:/config/terminal-secrets:ro
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp"]
 volumes:
   jenkins_home:

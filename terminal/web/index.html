@@ -1,0 +1,4 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Secure SSH terminal</title><link rel="stylesheet" href="/assets/vendor/xterm.css"><link rel="stylesheet" href="/assets/terminal.css"></head><body>
+<div class="bar"><strong id="role">Host terminal</strong><span id="status" role="status">Locked</span><form id="unlock"><label for="token">Local unlock token</label><input id="token" type="password" autocomplete="off" required><button type="submit">Connect SSH</button></form><button id="disconnect" disabled>Disconnect</button></div>
+<div id="term" aria-label="Interactive SSH shell"></div><div class="foot">Configured host only · type commands manually · no command logging by dashboard</div>
+<script src="/assets/vendor/xterm.js"></script><script src="/assets/vendor/addon-fit.js"></script><script src="/assets/terminal.js"></script></body></html>

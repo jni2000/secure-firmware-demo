@@ -13,6 +13,8 @@ SCHEMA = {
     "prism": ("api_base_url","client_id","client_secret_file","api_token_file"),
     "sodiacs": ("scan_api_base_url","publish_api_base_url","client_id","client_secret_file","scan_token_file","publish_token_file"),
     "development": ("host_label","ip","ssh_port","ssh_user","ssh_key_file","known_hosts_file"),
+    "customer": ("host_label","ip","ssh_port","ssh_user","ssh_key_file","known_hosts_file"),
+    "terminal_gateway": ("enabled","browser_url","access_token_file"),
     "jenkins": ("enabled","api_url","browser_url","job","user","api_token_file","approver"),
     "release": ("reviewer_label","sign_scan_report"),
     "dashboard": ("allowed_hosts","allowed_origins")
@@ -64,12 +66,20 @@ class Configuration:
                 if key.endswith("_file") and value:
                     self.secret_path(section,key)
                 if key.endswith("_url"):
-                    schemes={"http","https"} if section=="jenkins" else {"https"}
+                    schemes={"http","https"} if section in {"jenkins","terminal_gateway"} else {"https"}
                     if not is_url(value,schemes): raise ConfigError(f"Invalid URL: {field}; credentials/query/fragment prohibited")
         if not re.fullmatch(r"[A-Za-z0-9_.-]+",d["github"]["account"]) or not re.fullmatch(r"[A-Za-z0-9_.-]+",d["github"]["repository"]):
             raise ConfigError("GitHub account and repository must be separate names")
-        if d["jenkins"]["job"]!="secure-firmware-demo":
-            raise ConfigError("This demo only permits the fixed secure-firmware-demo Jenkins job")
+        if d["jenkins"]["job"]!="secure-firmware-manual-demo":
+            raise ConfigError("This demo only permits the fixed secure-firmware-manual-demo Jenkins job")
+        terminal_url=urlsplit(d["terminal_gateway"]["browser_url"])
+        if terminal_url.scheme!="http" or terminal_url.hostname not in {"127.0.0.1","localhost"} or not terminal_url.port or terminal_url.path:
+            raise ConfigError("Terminal gateway must be HTTP on 127.0.0.1 or localhost, with an explicit port")
+        for role in ("development","customer"):
+            if not re.fullmatch(r"[A-Za-z0-9_.-]+",d[role]["ssh_user"]) or d[role]["ssh_user"].startswith("-"):
+                raise ConfigError("Invalid SSH user")
+            if not re.fullmatch(r"[A-Za-z0-9.:-]+",d[role]["ip"]) or d[role]["ip"].startswith("-"):
+                raise ConfigError("Invalid SSH host")
         if any(not re.fullmatch(r"[A-Za-z0-9.:-]+",h) for h in d["dashboard"]["allowed_hosts"]):
             raise ConfigError("Invalid dashboard host allowlist")
         for origin in d["dashboard"]["allowed_origins"]:
@@ -80,7 +90,7 @@ class Configuration:
         reference=self.data[section][key]
         if not reference: return None
         ref=Path(reference)
-        secret_dir="jenkins-secrets" if section=="jenkins" else "secrets"
+        secret_dir=("jenkins-secrets" if section=="jenkins" else "terminal-secrets" if section in {"development","customer","terminal_gateway"} else "secrets")
         if ref.is_absolute() or not ref.parts or ref.parts[0]!=secret_dir or ".." in ref.parts:
             raise ConfigError(f"{section}.{key} must refer to a file under {secret_dir}/")
         parent=self.path.parent/secret_dir
@@ -118,6 +128,8 @@ class Configuration:
             "prism": {"api_base_url":d["prism"]["api_base_url"]},
             "sodiacs": {k:d["sodiacs"][k] for k in ("scan_api_base_url","publish_api_base_url")},
             "development": {k:d["development"][k] for k in ("host_label","ip","ssh_port","ssh_user")},
+            "customer": {k:d["customer"][k] for k in ("host_label","ip","ssh_port","ssh_user")},
+            "terminal_gateway": {"enabled":d["terminal_gateway"]["enabled"],"browser_url":d["terminal_gateway"]["browser_url"]},
             "jenkins": {**{k:d["jenkins"][k] for k in ("enabled","browser_url","job","user","approver")},
                         "token_ready":self.secret_present("jenkins","api_token_file")},
             "release":d["release"],

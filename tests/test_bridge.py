@@ -22,7 +22,8 @@ from jenkins_api import JenkinsBridge,BridgeError
 
 TOKEN="test-secret-never-returned"
 AUTH="Basic "+base64.b64encode(("demo-operator:"+TOKEN).encode()).decode()
-EXPECTED={"REPOSITORY":["your-github-org-or-user/secure-firmware"],"BRANCH":["main"],"SIGN_REPORT":["true"],"APPROVER":["demo-operator"],"SCENARIO":["normal"]}
+SHA="a"*40
+EXPECTED={"COMMIT_SHA":[SHA],"REPOSITORY":["your-github-org-or-user/secure-firmware"],"BRANCH":["main"],"SIGN_REPORT":["true"],"APPROVER":["demo-operator"],"SCENARIO":["normal"]}
 
 class FakeJenkins(BaseHTTPRequestHandler):
     phase="waiting"
@@ -42,7 +43,7 @@ class FakeJenkins(BaseHTTPRequestHandler):
         return True
     def do_POST(self):
         if not self.authorized(): return
-        if self.path!="/job/secure-firmware-demo/buildWithParameters":
+        if self.path!="/job/secure-firmware-manual-demo/buildWithParameters":
             self.send(404,{})
             return
         type(self).submitted=parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
@@ -50,15 +51,15 @@ class FakeJenkins(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.authorized(): return
         path=urlsplit(self.path).path
-        if path=="/job/secure-firmware-demo/api/json":
-            self.send(200,{"name":"secure-firmware-demo","buildable":True})
+        if path=="/job/secure-firmware-manual-demo/api/json":
+            self.send(200,{"name":"secure-firmware-manual-demo","buildable":True})
         elif path=="/queue/item/43/api/json":
             self.send(200,{"executable":{"number":7}})
-        elif path=="/job/secure-firmware-demo/7/api/json":
-            self.send(200,{"building":self.phase!="success","result":"SUCCESS" if self.phase=="success" else None})
-        elif path=="/job/secure-firmware-demo/7/consoleText":
-            self.send(200,(b"DEMO_STAGE|0|COMPLETE\nDEMO_STAGE|3|WAITING" if self.phase!="success" else
-                           b"DEMO_STAGE|3|COMPLETE\nDEMO_STAGE|6|COMPLETE\nDEMO_RESULT|SUCCESS"))
+        elif path=="/job/secure-firmware-manual-demo/7/api/json":
+            self.send(200,{"building":self.phase=="waiting","result":"SUCCESS" if self.phase in ("success","wrong-sha") else "FAILURE" if self.phase=="failed" else None})
+        elif path=="/job/secure-firmware-manual-demo/7/consoleText":
+            self.send(200,(b"DEMO_STAGE|0|COMPLETE\nDEMO_STAGE|3|WAITING" if self.phase=="waiting" else
+                           (b"DEMO_STAGE|3|COMPLETE\nDEMO_STAGE|6|COMPLETE\nDEMO_STAGE|7|COMPLETE\nDEMO_API|POST|/releases|201\nDASHBOARD_NOTICE|APPROVED_DEMO_RELEASE|"+(("b"*40 if self.phase=="wrong-sha" else SHA).encode()))))
         else: self.send(404,{})
 
 class BridgeTests(unittest.TestCase):
@@ -106,13 +107,15 @@ class BridgeTests(unittest.TestCase):
         FakeJenkins.phase="waiting"
         b=JenkinsBridge(Configuration(self.path))
         self.assertTrue(b.check()["buildable"])
-        result=b.start("normal")
+        with self.assertRaises(BridgeError): b.start("normal","invalid")
+        result=b.start("normal",SHA)
         self.assertEqual(FakeJenkins.submitted,EXPECTED)
         self.assertEqual(result["status"],"QUEUED")
-        with self.assertRaises(BridgeError): b.start("normal")
+        with self.assertRaises(BridgeError): b.start("normal",SHA)
         r=b.status(result["id"])
         self.assertEqual(r["status"],"WAITING FOR APPROVAL")
         self.assertFalse(r["finished"])
+        self.assertFalse(r["notification_ready"])
         self.assertEqual(r["stages"]["3"],"WAITING")
         self.assertNotIn(TOKEN,json.dumps(r))
         FakeJenkins.phase="success"
@@ -120,6 +123,12 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(r["finished"])
         self.assertEqual(r["status"],"SUCCESS")
         self.assertEqual(r["stages"]["6"],"COMPLETE")
+        self.assertTrue(r["notification_ready"])
+        self.assertEqual(r["apis"][0]["path"],"/releases")
+        FakeJenkins.phase="wrong-sha"
+        self.assertFalse(b.status(result["id"])["notification_ready"])
+        FakeJenkins.phase="failed"
+        self.assertFalse(b.status(result["id"])["notification_ready"])
 
     def test_dashboard_http_api_origin_and_redaction(self):
         from serve import DemoHandler
@@ -138,7 +147,7 @@ class BridgeTests(unittest.TestCase):
             if origin_value: headers["Origin"]=origin_value
             if host: headers["Host"]=host
             try:
-                conn.request(method,path,body=json.dumps({"scenario":"normal"}) if method=="POST" else None,headers=headers)
+                conn.request(method,path,body=json.dumps({"scenario":"normal","commit_sha":SHA}) if method=="POST" else None,headers=headers)
                 response=conn.getresponse()
                 return response.status,response.read()
             finally: conn.close()

@@ -6,3 +6,7 @@
 !web/
 !web/**
 !config.example.json
+!terminal/
+!terminal/**
+terminal/**/node_modules/
+terminal/**/__pycache__/

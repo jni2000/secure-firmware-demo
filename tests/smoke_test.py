@@ -59,7 +59,12 @@ class LocalServerTests(unittest.TestCase):
         status, _, body = self.get("/")
         self.assertEqual(status, 200)
         self.assertIn(b"Firmware Release Control", body)
-        for asset in ("/app.js", "/local-jenkins.js", "/style.css", "/integration/Jenkinsfile",
+        self.assertIn(b"Developer terminal",body)
+        self.assertIn(b"Software customer terminal",body)
+        self.assertIn(b"notificationIndicator",body)
+        self.assertNotIn(b"Run demo pipeline",body)
+        self.assertNotIn(b"app.js",body)
+        for asset in ("/manual.js", "/manual.css", "/style.css", "/integration/Jenkinsfile",
                       "/integration/secure-release.yml", "/integration-kit.zip"):
             self.assertEqual(self.get(asset)[0], 200, asset)
 
