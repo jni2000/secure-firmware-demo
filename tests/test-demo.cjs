@@ -1,0 +1,37 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict'),crypto=require('crypto').webcrypto;
+const nodes=new Map();
+class Node {constructor(){this.classList={add(){},remove(){},toggle(){}};this.style={};this.dataset={};this.textContent='';this.innerHTML='';this.value='';this.scrollTop=0;this.scrollHeight=0}addEventListener(){}appendChild(){}before(){}after(){}focus(){}querySelectorAll(){return []}replaceChildren(){}}
+const document={getElementById(id){if(!nodes.has(id))nodes.set(id,new Node());return nodes.get(id)},querySelectorAll(){return []},createComment(){return new Node()},createElement(){return new Node()},addEventListener(){},activeElement:new Node()};
+const ctx=vm.createContext({document,crypto,TextEncoder,console,Date,URL,Blob,Math,localStorage:{getItem(){return null},setItem(){}},setTimeout:(f)=>{queueMicrotask(f);return 1},clearTimeout(){}});
+vm.runInContext(fs.readFileSync(require('path').join(__dirname,'../web/app.js'),'utf8'),ctx);
+(async()=>{
+ await vm.runInContext('execute({sha:hash(),message:"test",source:sourceCode})',ctx);
+ assert.equal(vm.runInContext('state.status',ctx),'waiting');
+ assert.equal(vm.runInContext('state.done',ctx),3);
+ assert.equal(vm.runInContext('state.api.length',ctx),6);
+ assert.equal(vm.runInContext('state.signatures.length',ctx),0);
+ await vm.runInContext('approveRun()',ctx);
+ assert.equal(vm.runInContext('state.status',ctx),'waiting','cannot approve without report review');
+ vm.runInContext('state.reviewed=true',ctx);
+ await vm.runInContext('approveRun()',ctx);
+ assert.equal(vm.runInContext('state.status',ctx),'published');
+ assert.equal(vm.runInContext('state.done',ctx),7);
+ assert.equal(vm.runInContext('state.signatures.length',ctx),2);
+ assert.equal(vm.runInContext('state.artifacts.length',ctx),6);
+ await vm.runInContext('config.signReport=false; execute({sha:hash(),message:"test",source:sourceCode})',ctx);
+ vm.runInContext('state.reviewed=true',ctx);
+ await vm.runInContext('approveRun()',ctx);
+ assert.equal(vm.runInContext('state.signatures.length',ctx),1);
+ assert.equal(vm.runInContext('state.status',ctx),'published');
+ await vm.runInContext('config.scenario="high"; execute({sha:hash(),message:"test",source:sourceCode})',ctx);
+ vm.runInContext('state.reviewed=true',ctx);
+ await vm.runInContext('approveRun()',ctx);
+ assert.equal(vm.runInContext('state.status',ctx),'waiting');
+ vm.runInContext('rejectRun()',ctx);
+ assert.equal(vm.runInContext('state.status',ctx),'rejected');
+ assert.equal(vm.runInContext('state.api.some(x=>x.group==="sign"||x.group==="publish")',ctx),false);
+ await vm.runInContext('config.scenario="api-error"; execute({sha:hash(),message:"test",source:sourceCode})',ctx);
+ assert.equal(vm.runInContext('state.status',ctx),'failed');
+ assert.equal(vm.runInContext('state.api.some(x=>x.group==="sign"||x.group==="publish")',ctx),false);
+ console.log('PASS: normal workflow, approval gate, optional report signing, high-severity rejection, API failure.');
+})().catch(e=>{console.error(e);process.exit(1)});

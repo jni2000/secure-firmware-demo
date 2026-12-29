@@ -1,0 +1,94 @@
+// Controller-side skeleton. Install Pipeline + Credentials Binding; provide gh and jq on the trusted agent.
+// Do not run untrusted repository code with controller credentials.
+pipeline {
+  agent { label 'trusted-release-orchestrator' }
+  options { timestamps(); disableConcurrentBuilds(); timeout(time: 90, unit: 'MINUTES') }
+  parameters {
+    string(name: 'REPOSITORY', description: 'owner/repository')
+    string(name: 'BRANCH', defaultValue: 'main')
+    string(name: 'COMMIT_SHA', description: 'Full SHA from GitHub push')
+    booleanParam(name: 'SIGN_REPORT', defaultValue: true)
+  }
+  environment { GH_TOKEN = credentials('github-release-dispatch-token') }
+  stages {
+    stage('Validate push') {
+      steps {
+        sh '''
+          set -eu
+          printf '%s' "$REPOSITORY" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+          printf '%s' "$BRANCH" | grep -Eq '^[A-Za-z0-9._/-]+$'
+          printf '%s' "$COMMIT_SHA" | grep -Eq '^[0-9a-f]{40}$'
+          # REQUIRED: configure an allowlist of authorized repository and protected branches.
+          test "$REPOSITORY" = "$ALLOWED_REPOSITORY"
+          test "$BRANCH" = "$ALLOWED_BRANCH"
+          head=$(gh api "repos/$REPOSITORY/branches/$BRANCH" --jq .commit.sha)
+          test "$head" = "$COMMIT_SHA"
+        '''
+      }
+    }
+    stage('Scan via GitHub Actions') {
+      steps {
+        script {
+          env.CORRELATION = java.util.UUID.randomUUID().toString()
+          env.SCAN_RUN_ID = sh(returnStdout: true, script: '''
+            set -eu
+            gh workflow run secure-release.yml --repo "$REPOSITORY" --ref "$BRANCH" \
+              -f phase=scan -f commit_sha="$COMMIT_SHA" -f correlation="$CORRELATION" >&2
+            for n in $(seq 1 60); do
+              run=$(gh run list -R "$REPOSITORY" -w secure-release.yml --limit 100 --json databaseId,displayTitle \
+                --jq ".[] | select(.displayTitle == \"scan $CORRELATION\") | .databaseId")
+              if [ -n "$run" ]; then printf '%s' "$run"; exit 0; fi
+              sleep 5
+            done
+            exit 1
+          ''').trim()
+        }
+        sh '''
+          set -eu
+          gh run watch "$SCAN_RUN_ID" -R "$REPOSITORY" --exit-status
+          gh run download "$SCAN_RUN_ID" -R "$REPOSITORY" -n "scan-$CORRELATION" -D evidence
+          jq -e --arg sha "$COMMIT_SHA" '.commit == $sha and .status == "COMPLETED" and .counts.critical == 0 and .counts.high == 0' evidence/scan-report.json
+        '''
+        archiveArtifacts artifacts: 'evidence/**', fingerprint: true
+      }
+    }
+    stage('Human approval') {
+      steps {
+        // Configure trusted Jenkins submitters and notification credentials before deployment.
+        script {
+          env.REVIEWER = input(message: "Review archived scan report for ${params.COMMIT_SHA}. Approve signing and publishing?",
+            ok: 'Approve release', submitter: 'release-reviewers', submitterParameter: 'APPROVER')
+          if (!env.REVIEWER?.trim()) { error('Missing authenticated reviewer') }
+        }
+      }
+    }
+    stage('Sign and publish via GitHub Actions') {
+      steps {
+        sh '''
+          set -eu
+          # Do not sign a newer, unscanned commit; abort if the branch has changed.
+          head=$(gh api "repos/$REPOSITORY/branches/$BRANCH" --jq .commit.sha)
+          test "$head" = "$COMMIT_SHA"
+          gh workflow run secure-release.yml -R "$REPOSITORY" --ref "$BRANCH" \
+            -f phase=release -f commit_sha="$COMMIT_SHA" -f correlation="$CORRELATION" \
+            -f scan_run_id="$SCAN_RUN_ID" -f sign_report="$SIGN_REPORT" -f reviewer="$REVIEWER"
+          run=""
+          for n in $(seq 1 60); do
+            run=$(gh run list -R "$REPOSITORY" -w secure-release.yml --limit 100 --json databaseId,displayTitle \
+              --jq ".[] | select(.displayTitle == \"release $CORRELATION\") | .databaseId")
+            [ -z "$run" ] || break
+            sleep 5
+          done
+          test -n "$run"
+          gh run watch "$run" -R "$REPOSITORY" --exit-status
+          gh run download "$run" -R "$REPOSITORY" -n "release-$CORRELATION" -D release
+        '''
+        archiveArtifacts artifacts: 'release/**', fingerprint: true
+      }
+    }
+  }
+  post {
+    unsuccessful { echo 'Release stopped. Do not publish or silently bypass gates.' }
+    success { echo 'Release evidence archived.' }
+  }
+}

@@ -1,0 +1,86 @@
+name: Secure release operations
+run-name: ${{ inputs.phase }} ${{ inputs.correlation }}
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        type: choice
+        options: [scan, release]
+        required: true
+      commit_sha:
+        type: string
+        required: true
+      correlation:
+        type: string
+        required: true
+      scan_run_id:
+        type: string
+        default: ''
+      sign_report:
+        type: boolean
+        default: true
+      reviewer:
+        type: string
+        default: ''
+permissions:
+  contents: read
+  actions: read
+jobs:
+  scan:
+    if: inputs.phase == 'scan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: scan
+    steps:
+      # For production pin action versions to reviewed immutable commit SHAs.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit_sha }}
+          persist-credentials: false
+      - name: Scan pinned commit
+        env:
+          SODIACS_SCAN_BASE: ${{ vars.SODIACS_SCAN_BASE }}
+          SODIACS_SCAN_TOKEN: ${{ secrets.SODIACS_SCAN_TOKEN }}
+          COMMIT: ${{ inputs.commit_sha }}
+          REPOSITORY: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+        run: python3 ci/vendor_adapter.py scan
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scan-${{ inputs.correlation }}
+          path: evidence/
+          if-no-files-found: error
+  release:
+    if: inputs.phase == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: controlled-release # REQUIRED: protect with required reviewers; restrict branches and actors
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: scan-${{ inputs.correlation }}
+          path: evidence/
+          run-id: ${{ inputs.scan_run_id }}
+          github-token: ${{ github.token }}
+      - name: Validate evidence and invoke signing/publishing adapters
+        env:
+          PRISM_BASE: ${{ vars.PRISM_BASE }}
+          PRISM_TOKEN: ${{ secrets.PRISM_TOKEN }}
+          SODIACS_PUBLISH_BASE: ${{ vars.SODIACS_PUBLISH_BASE }}
+          SODIACS_PUBLISH_TOKEN: ${{ secrets.SODIACS_PUBLISH_TOKEN }}
+          COMMIT: ${{ inputs.commit_sha }}
+          REPOSITORY: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          SIGN_REPORT: ${{ inputs.sign_report }}
+          REVIEWER: ${{ inputs.reviewer }}
+        run: python3 ci/vendor_adapter.py release
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-${{ inputs.correlation }}
+          path: release/
+          if-no-files-found: error

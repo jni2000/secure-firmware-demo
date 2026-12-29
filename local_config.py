@@ -1,0 +1,135 @@
+"""Strict local JSON configuration; only the Jenkins token is read by the demo."""
+from __future__ import annotations
+import json
+import os
+import re
+from pathlib import Path
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parent
+EXAMPLE = ROOT / "config.example.json"
+SCHEMA = {
+    "github": ("account","repository","branch","user","ssh_key_file","api_token_file","known_hosts_file"),
+    "prism": ("api_base_url","client_id","client_secret_file","api_token_file"),
+    "sodiacs": ("scan_api_base_url","publish_api_base_url","client_id","client_secret_file","scan_token_file","publish_token_file"),
+    "development": ("host_label","ip","ssh_port","ssh_user","ssh_key_file","known_hosts_file"),
+    "jenkins": ("enabled","api_url","browser_url","job","user","api_token_file","approver"),
+    "release": ("reviewer_label","sign_scan_report"),
+    "dashboard": ("allowed_hosts","allowed_origins")
+}
+SECRET_FIELDS={section: tuple(k for k in keys if k.endswith("_file")) for section,keys in SCHEMA.items()}
+
+class ConfigError(ValueError): pass
+
+def is_url(value, schemes):
+    try:
+        p=urlsplit(value)
+        return (p.scheme in schemes and bool(p.hostname) and not p.username and not p.password
+                and not p.query and not p.fragment and (p.port is None or 0 < p.port < 65536))
+    except (ValueError, TypeError):
+        return False
+
+def text(value, field, allow_empty=False):
+    if (not isinstance(value,str) or len(value)>1024 or any(ord(c)<32 for c in value)
+        or (not allow_empty and not value.strip())):
+        raise ConfigError(f"Invalid text field: {field}")
+
+class Configuration:
+    def __init__(self, path=None):
+        self.path=Path(path or os.environ.get("FIRMWARE_CONFIG") or
+                       (ROOT/"runtime/config.json" if (ROOT/"runtime/config.json").is_file() else EXAMPLE)).resolve()
+        try:
+            self.data=json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise ConfigError("Cannot read JSON configuration; run setup.sh and check runtime/config.json") from None
+        d=self.data
+        if not isinstance(d,dict) or set(d)!={"mode",*SCHEMA}:
+            raise ConfigError("Config fields must match config.example.json")
+        if d["mode"]!="simulation":
+            raise ConfigError("Only simulation mode is supported; live vendor operations are not implemented")
+        for section,fields in SCHEMA.items():
+            if not isinstance(d[section],dict) or set(d[section])!=set(fields):
+                raise ConfigError(f"Unexpected or missing fields in {section}; use the example")
+            for key,value in d[section].items():
+                field=f"{section}.{key}"
+                if key in {"enabled","sign_scan_report"}:
+                    if type(value) is not bool: raise ConfigError(f"Expected boolean: {field}")
+                elif key=="ssh_port":
+                    if type(value) is not int or not 1<=value<=65535: raise ConfigError(f"Invalid port: {field}")
+                elif key in {"allowed_hosts","allowed_origins"}:
+                    if not isinstance(value,list) or not value: raise ConfigError(f"Expected nonempty list: {field}")
+                    for item in value: text(item,field)
+                else:
+                    text(value,field,allow_empty=(key=="approver" or key.endswith("_file") or key=="client_id"))
+                if key.endswith("_file") and value:
+                    self.secret_path(section,key)
+                if key.endswith("_url"):
+                    schemes={"http","https"} if section=="jenkins" else {"https"}
+                    if not is_url(value,schemes): raise ConfigError(f"Invalid URL: {field}; credentials/query/fragment prohibited")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+",d["github"]["account"]) or not re.fullmatch(r"[A-Za-z0-9_.-]+",d["github"]["repository"]):
+            raise ConfigError("GitHub account and repository must be separate names")
+        if d["jenkins"]["job"]!="secure-firmware-demo":
+            raise ConfigError("This demo only permits the fixed secure-firmware-demo Jenkins job")
+        if any(not re.fullmatch(r"[A-Za-z0-9.:-]+",h) for h in d["dashboard"]["allowed_hosts"]):
+            raise ConfigError("Invalid dashboard host allowlist")
+        for origin in d["dashboard"]["allowed_origins"]:
+            if not is_url(origin,{"http","https"}) or urlsplit(origin).path:
+                raise ConfigError("Dashboard allowed origins must contain only scheme, host and optional port")
+
+    def secret_path(self, section, key):
+        reference=self.data[section][key]
+        if not reference: return None
+        ref=Path(reference)
+        secret_dir="jenkins-secrets" if section=="jenkins" else "secrets"
+        if ref.is_absolute() or not ref.parts or ref.parts[0]!=secret_dir or ".." in ref.parts:
+            raise ConfigError(f"{section}.{key} must refer to a file under {secret_dir}/")
+        parent=self.path.parent/secret_dir
+        # Reject symlinks rather than silently reading another host file.
+        if parent.is_symlink(): raise ConfigError("secrets directory must not be a symbolic link")
+        p=self.path.parent/ref
+        if any(x.is_symlink() for x in [p,*p.parents] if x==parent or parent in x.parents):
+            raise ConfigError(f"Symlink not allowed for {section}.{key}")
+        if not p.resolve().is_relative_to(parent.resolve()):
+            raise ConfigError(f"Secret path outside secrets directory: {section}.{key}")
+        return p
+
+    def secret_present(self, section, key):
+        p=self.secret_path(section,key)
+        try:
+            return bool(p and p.is_file() and not (p.stat().st_mode & 0o077) and p.stat().st_size>0
+                        and os.access(p,os.R_OK))
+        except OSError: return False
+
+    def jenkins_token(self):
+        if not self.secret_present("jenkins","api_token_file"):
+            raise ConfigError("Jenkins API token file missing, unreadable or not mode 0600/0400")
+        p=self.secret_path("jenkins","api_token_file")
+        token=p.read_text(encoding="utf-8").strip()
+        if not token or len(token)>4096 or any(ord(c)<33 or ord(c)>126 for c in token):
+            raise ConfigError("Jenkins API token file is invalid")
+        return token
+
+    def public(self):
+        d=self.data
+        return {
+            "mode":"simulation",
+            "configuration_source": "example defaults" if self.path==EXAMPLE else "local JSON",
+            "github": {k:d["github"][k] for k in ("account","repository","branch","user")},
+            "prism": {"api_base_url":d["prism"]["api_base_url"]},
+            "sodiacs": {k:d["sodiacs"][k] for k in ("scan_api_base_url","publish_api_base_url")},
+            "development": {k:d["development"][k] for k in ("host_label","ip","ssh_port","ssh_user")},
+            "jenkins": {**{k:d["jenkins"][k] for k in ("enabled","browser_url","job","user","approver")},
+                        "token_ready":self.secret_present("jenkins","api_token_file")},
+            "release":d["release"],
+            "credential_status": {section:{key.replace("_file",""):self.secret_present(section,key)
+                                    for key in keys}
+                                    for section,keys in SECRET_FIELDS.items() if keys},
+        }
+
+    def demo_defaults(self):
+        d=self.data
+        return {"repo":d["github"]["account"]+"/"+d["github"]["repository"],
+                "branch":d["github"]["branch"],"host":d["development"]["host_label"],"ip":d["development"]["ip"],
+                "scanBase":d["sodiacs"]["scan_api_base_url"],"signBase":d["prism"]["api_base_url"],
+                "publishBase":d["sodiacs"]["publish_api_base_url"],"signReport":d["release"]["sign_scan_report"],
+                "reviewer":d["release"]["reviewer_label"]}

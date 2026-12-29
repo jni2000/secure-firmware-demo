@@ -1,0 +1,5 @@
+*
+!Dockerfile
+!Jenkinsfile.demo
+!init.groovy.d/
+!init.groovy.d/**

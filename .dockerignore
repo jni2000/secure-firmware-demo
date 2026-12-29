@@ -1,0 +1,8 @@
+*
+!Dockerfile
+!serve.py
+!local_config.py
+!jenkins_api.py
+!web/
+!web/**
+!config.example.json

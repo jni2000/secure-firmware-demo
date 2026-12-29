@@ -1,0 +1,27 @@
+services:
+  dashboard:
+    build:
+      context: .
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    environment:
+      FIRMWARE_CONFIG: /config/config.json
+    volumes:
+      - ./runtime/config.json:/config/config.json:ro
+      - ./runtime/jenkins-secrets:/config/jenkins-secrets:ro
+    ports:
+      - "127.0.0.1:8088:8088"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  jenkins:
+    build:
+      context: ./jenkins
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - jenkins_home:/var/jenkins_home
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  jenkins_home:

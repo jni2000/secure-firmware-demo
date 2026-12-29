@@ -1,0 +1,107 @@
+// Actual local Jenkins execution. All vendor/GitHub operations below are synthetic.
+// This pipeline never reads secret files, downloads protected code, signs or publishes software.
+pipeline {
+    agent none
+    options {
+        disableConcurrentBuilds()
+        timeout(time: 35, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+    }
+    parameters {
+        string(name: 'REPOSITORY', defaultValue: 'demo/secure-firmware', description: 'Display-only repository')
+        string(name: 'BRANCH', defaultValue: 'main', description: 'Display-only branch')
+        booleanParam(name: 'SIGN_REPORT', defaultValue: true, description: 'Simulate signing report as well as firmware')
+        string(name: 'APPROVER', defaultValue: '', description: 'Authorized Jenkins user/group, empty = Jenkins permissions apply')
+        choice(name: 'SCENARIO', choices: ['normal', 'high', 'api-error'], description: 'Simulation scenario')
+    }
+    stages {
+        stage('Commit & push') {
+            steps {
+                echo 'DEMO_STAGE|0|RUNNING'
+                echo "SIMULATED GitHub push: ${params.REPOSITORY} / ${params.BRANCH}"
+                sleep time: 2, unit: 'SECONDS'
+                echo 'DEMO_STAGE|0|COMPLETE'
+            }
+        }
+        stage('Trigger scan') {
+            steps {
+                echo 'DEMO_STAGE|1|RUNNING'
+                echo 'SIMULATED POST /scans -> 202 ACCEPTED'
+                sleep time: 2, unit: 'SECONDS'
+                echo 'DEMO_STAGE|1|COMPLETE'
+            }
+        }
+        stage('Poll & retrieve') {
+            steps {
+                script {
+                    echo 'DEMO_STAGE|2|RUNNING'
+                    echo 'SIMULATED GET /scans/demo -> QUEUED'
+                    sleep time: 2, unit: 'SECONDS'
+                    if (params.SCENARIO == 'api-error') {
+                        echo 'SIMULATED GET /scans/demo -> 503; retry'
+                        sleep time: 2, unit: 'SECONDS'
+                        error('Simulated scan service unavailable; release blocked')
+                    }
+                    echo 'SIMULATED GET /scans/demo -> RUNNING'
+                    sleep time: 2, unit: 'SECONDS'
+                    echo 'SIMULATED GET /scans/demo/report -> 200 COMPLETED'
+                    if (params.SCENARIO == 'high') {
+                        error('Simulated high severity finding; release blocked')
+                    }
+                    echo 'SIMULATED evidence linked to run'
+                    echo 'DEMO_STAGE|2|COMPLETE'
+                }
+            }
+        }
+        stage('Human review') {
+            steps {
+                script {
+                    echo 'DEMO_STAGE|3|WAITING'
+                    def reviewParams = [message: "Review simulated scan for ${params.REPOSITORY}/${params.BRANCH}. Approve simulation?",
+                                        ok: 'Approve simulation', submitterParameter: 'APPROVED_BY']
+                    if (params.APPROVER?.trim()) {
+                        reviewParams.submitter = params.APPROVER
+                    }
+                    timeout(time: 20, unit: 'MINUTES') {
+                        def reviewer = input(reviewParams)
+                        echo "Simulated release approved by Jenkins reviewer: ${reviewer}"
+                    }
+                    echo 'DEMO_STAGE|3|COMPLETE'
+                }
+            }
+        }
+        stage('Code signing') {
+            steps {
+                echo 'DEMO_STAGE|4|RUNNING'
+                echo 'SIMULATED PRiSM signing receipt (not a cryptographic signature)'
+                sleep time: 2, unit: 'SECONDS'
+                script {
+                    if (params.SIGN_REPORT) {
+                        echo 'SIMULATED scan report signing receipt'
+                    }
+                }
+                echo 'DEMO_STAGE|4|COMPLETE'
+            }
+        }
+        stage('Verify & save') {
+            steps {
+                echo 'DEMO_STAGE|5|RUNNING'
+                echo 'SIMULATED evidence verification'
+                sleep time: 2, unit: 'SECONDS'
+                echo 'DEMO_STAGE|5|COMPLETE'
+            }
+        }
+        stage('Publish') {
+            steps {
+                echo 'DEMO_STAGE|6|RUNNING'
+                echo 'SIMULATED SODIACS publication — no software uploaded'
+                sleep time: 2, unit: 'SECONDS'
+                echo 'DEMO_STAGE|6|COMPLETE'
+            }
+        }
+    }
+    post {
+        success { echo 'DEMO_RESULT|SUCCESS (simulation)' }
+        unsuccessful { echo 'DEMO_RESULT|STOPPED (simulation); no external release performed' }
+    }
+}

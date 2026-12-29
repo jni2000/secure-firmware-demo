@@ -1,0 +1,51 @@
+{
+  "mode": "simulation",
+  "github": {
+    "account": "your-github-org-or-user",
+    "repository": "secure-firmware",
+    "branch": "main",
+    "user": "your-github-user",
+    "ssh_key_file": "secrets/github_ssh_key",
+    "api_token_file": "secrets/github_api_token",
+    "known_hosts_file": "secrets/github_known_hosts"
+  },
+  "prism": {
+    "api_base_url": "https://prism.example/api/v1",
+    "client_id": "your-prism-client-id",
+    "client_secret_file": "secrets/prism_client_secret",
+    "api_token_file": "secrets/prism_api_token"
+  },
+  "sodiacs": {
+    "scan_api_base_url": "https://sodiacs.example/api/v1",
+    "publish_api_base_url": "https://sodiacs.example/api/v1",
+    "client_id": "your-sodiacs-client-id",
+    "client_secret_file": "secrets/sodiacs_client_secret",
+    "scan_token_file": "secrets/sodiacs_scan_token",
+    "publish_token_file": "secrets/sodiacs_publish_token"
+  },
+  "development": {
+    "host_label": "ubuntu-dev",
+    "ip": "192.168.1.100",
+    "ssh_port": 22,
+    "ssh_user": "developer",
+    "ssh_key_file": "secrets/development_ssh_key",
+    "known_hosts_file": "secrets/development_known_hosts"
+  },
+  "jenkins": {
+    "enabled": true,
+    "api_url": "http://jenkins:8080",
+    "browser_url": "http://127.0.0.1:8080",
+    "job": "secure-firmware-demo",
+    "user": "demo-operator",
+    "api_token_file": "jenkins-secrets/api_token",
+    "approver": "demo-operator"
+  },
+  "release": {
+    "reviewer_label": "Security reviewer",
+    "sign_scan_report": true
+  },
+  "dashboard": {
+    "allowed_hosts": ["127.0.0.1", "localhost"],
+    "allowed_origins": ["http://127.0.0.1:8088", "http://localhost:8088"]
+  }
+}

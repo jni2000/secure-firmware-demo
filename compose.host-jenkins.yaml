@@ -1,0 +1,18 @@
+# Alternative for Ubuntu/Linux when you already have a host-installed Jenkins.
+# Set jenkins.api_url and browser_url to http://127.0.0.1:8080 in runtime/config.json.
+services:
+  dashboard:
+    build:
+      context: .
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    network_mode: host
+    environment:
+      FIRMWARE_CONFIG: /config/config.json
+    volumes:
+      - ./runtime/config.json:/config/config.json:ro
+      - ./runtime/jenkins-secrets:/config/jenkins-secrets:ro
+    command: ["python","/app/serve.py","--host","127.0.0.1","--port","8088"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

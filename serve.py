@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Serve the local Secure Firmware Release Control demo (Python 3.9+; no dependencies).
+
+This single-user demonstration server can connect to a configured Jenkins controller.
+GitHub, vendor APIs and SSH are simulated. Bind to loopback by default; use an
+SSH port forward or authenticated trusted HTTPS reverse proxy for remote access.
+"""
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import json
+import ssl
+import sys
+from http import HTTPStatus
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+WEB = Path(__file__).resolve().parent / "web"
+VERSION = "2.0.0-ubuntu"
+from local_config import Configuration, ConfigError
+from jenkins_api import JenkinsBridge, BridgeError
+from urllib.parse import parse_qs
+
+class DemoHandler(SimpleHTTPRequestHandler):
+    server_version = "FirmwareDemo/" + VERSION
+    sys_version = ""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(WEB), **kwargs)
+
+    def end_headers(self):
+        # All assets are local. Inline styles are required by the dashboard,
+        # but inline scripts, embedding and all cross-origin traffic are blocked.
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                         "img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; "
+                         "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def list_directory(self, path):
+        self.send_error(HTTPStatus.NOT_FOUND, "Directory listing disabled")
+        return None
+
+    def _health(self, head_only=False):
+        payload = json.dumps({"status": "ok", "mode": "simulation", "version": VERSION}).encode()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        if not head_only:
+            self.wfile.write(payload)
+
+    def _json(self, data, status=200):
+        payload = json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def _allowed_host(self):
+        try:
+            h = urlsplit("//" + self.headers.get("Host", "")).hostname
+            return h is not None and h in self.server.config.data["dashboard"]["allowed_hosts"]
+        except ValueError:
+            return False
+
+    def _error(self, exc):
+        if isinstance(exc, (ConfigError, BridgeError)):
+            self._json({"error": str(exc)}, 502)
+        else:
+            # Never forward secrets, request headers, response bodies, or raw exception details.
+            self._json({"error": "Local controller operation failed; check configuration and logs"}, 502)
+
+    def do_GET(self):
+        if not self._allowed_host():
+            self.send_error(HTTPStatus.FORBIDDEN, "Host not allowed")
+            return
+        p = urlsplit(self.path)
+        if p.path == "/healthz":
+            self._health()
+        elif p.path == "/api/config":
+            self._json({**self.server.config.public(),"demo_defaults":self.server.config.demo_defaults()})
+        elif p.path == "/api/jenkins/check":
+            try: self._json(self.server.bridge.check())
+            except Exception as exc: self._error(exc)
+        elif p.path == "/api/jenkins/status":
+            try: self._json(self.server.bridge.status(parse_qs(p.query).get("id",[""])[0]))
+            except Exception as exc: self._error(exc)
+        elif p.path.startswith("/api/"):
+            self._json({"error":"Unknown API endpoint"},404)
+        else:
+            super().do_GET()
+
+    def do_HEAD(self):
+        if not self._allowed_host():
+            self.send_error(HTTPStatus.FORBIDDEN, "Host not allowed")
+            return
+        if urlsplit(self.path).path == "/healthz":
+            self._health(head_only=True)
+        else:
+            super().do_HEAD()
+
+    def do_POST(self):
+        if not self._allowed_host() or self.headers.get("Origin") not in self.server.config.data["dashboard"]["allowed_origins"]:
+            self._json({"error":"Local origin required"},403)
+            return
+        if urlsplit(self.path).path != "/api/jenkins/start":
+            self._json({"error":"Unknown API endpoint"},404)
+            return
+        if self.headers.get_content_type() != "application/json":
+            self._json({"error":"JSON required"},415)
+            return
+        try:
+            size=int(self.headers.get("Content-Length",0))
+            if not 0 < size <= 4096: raise ValueError()
+            data=json.loads(self.rfile.read(size))
+            if not isinstance(data,dict) or set(data)!={"scenario"}: raise ValueError()
+        except (ValueError, TypeError):
+            self._json({"error":"Invalid request"},400)
+            return
+        try: self._json(self.server.bridge.start(data["scenario"]),201)
+        except Exception as exc: self._error(exc)
+
+    def log_message(self, fmt, *args):
+        # Do not emit terminal commands, credentials or mock API bodies.
+        print(f"[{self.log_date_time_string()}] {self.client_address[0]} {fmt % args}", file=sys.stderr)
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
+    parser.add_argument("--port", default=8088, type=int, help="TCP port (default: 8088)")
+    parser.add_argument("--config", type=Path, help="Path to local JSON configuration")
+    parser.add_argument("--cert", type=Path, help="PEM TLS certificate chain")
+    parser.add_argument("--key", type=Path, help="PEM TLS private key")
+    args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error("port must be between 1 and 65535")
+    if bool(args.cert) != bool(args.key):
+        parser.error("--cert and --key must be provided together")
+    if not (WEB / "index.html").is_file():
+        parser.error("web/index.html is missing; extract the full archive")
+    try:
+        loopback = ipaddress.ip_address(args.host).is_loopback
+    except ValueError:
+        loopback = args.host == "localhost"
+    if not loopback and not args.cert:
+        print("WARNING: non-loopback HTTP listener. Access it only via a trusted HTTPS proxy or "
+              "a localhost port mapping/tunnel. No authentication is provided.", file=sys.stderr)
+    try:
+        config=Configuration(args.config)
+    except ConfigError as exc:
+        parser.error(str(exc))
+    try:
+        server = ThreadingHTTPServer((args.host, args.port), DemoHandler)
+    except OSError as exc:
+        parser.exit(1, f"Could not bind {args.host}:{args.port}: {exc}\n")
+    server.config=config
+    server.bridge=JenkinsBridge(config)
+    if args.cert:
+        try:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            context.load_cert_chain(args.cert, args.key)
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+        except (OSError, ssl.SSLError) as exc:
+            server.server_close()
+            parser.exit(1, f"Could not enable HTTPS: {exc}\n")
+    protocol = "https" if args.cert else "http"
+    print(f"Firmware Release Control ({VERSION}) — SIMULATION ONLY", flush=True)
+    print(f"Listening on {protocol}://{args.host}:{args.port}", flush=True)
+    print("Press Ctrl+C to stop.", flush=True)
+    try:
+        server.serve_forever(poll_interval=0.25)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+if __name__ == "__main__":
+    main()
