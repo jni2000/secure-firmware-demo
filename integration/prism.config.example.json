@@ -1,0 +1,14 @@
+{
+  "api_base_url": "https://prism.example.invalid",
+  "identity": {
+    "REPLACE_WITH_SYSTEM_ID_FIELD_FROM_YAML": "your-client-system-id",
+    "REPLACE_WITH_USER_ID_FIELD_FROM_YAML": "your-client-user-id",
+    "REPLACE_WITH_SITE_FIELD_FROM_YAML": "your-client-site"
+  },
+  "software_config_path": "/Platform/Project/Model/SoftwareConfig",
+  "report_config_path": "/Platform/Project/Model/ReportConfig",
+  "signature_encoding": "hex",
+  "client_certificate_file": "client.pem",
+  "client_private_key_file": "client-key.pem",
+  "ca_file": ""
+}

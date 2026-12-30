@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 from sodiacs_client import APIError, Sodiacs, digest_file, digest_value, key_from_env_or_file, require
+from prism_client import Prism, config_path, load_prism_settings
 
 def env(name):
     value = os.environ.get(name)
@@ -26,6 +27,9 @@ def binding():
 
 def trace(event):
     print("SODIACS_EVENT|" + json.dumps(event, separators=(",", ":")), flush=True)
+
+def prism_trace(event):
+    print("PRISM_EVENT|" + json.dumps(event, separators=(",", ":")), flush=True)
 
 def dump(path, data):
     with path.open("x", encoding="utf-8") as stream:
@@ -57,6 +61,7 @@ def scan():
         dump(evidence / "package.json", {"id": package_id, **b, "sourceChecksum": checksum, "sourceSizeBytes": size})
         uploaded = client.upload(package_id, archive)
         require(uploaded["checksum"].lower() == checksum and uploaded["fileSizeBytes"] == size, "Upload digest mismatch")
+        dump(evidence / "upload-file.json", uploaded)
         scan_request = client.start_scan(package_id, "ExtendedSoftwareScan", vulnerability=True, sbom=True, security=False)
         scan_id = scan_request["id"]
         dump(evidence / "scan-submission.json", scan_request)
@@ -82,35 +87,122 @@ def scan():
             target = evidence / f"{artifact}.{format}"
             meta = client.download_scan(package_id, scan_id, artifact, format, target)
             artifacts.append(meta)
+        receipts = []
+        for name in ("package.json","upload-file.json","scan-submission.json","scan-detail.json","scan-summary.json"):
+            digest, length = digest_file(evidence / name)
+            receipts.append({"fileName":name,"checksum":digest,"fileSizeBytes":length})
         # This is a local evidence index (not a vendor-signed report). Keep raw documents alongside it.
         dump(evidence / "scan-report.json", {**b, "status": "COMPLETED", "counts": counts,
                  "softwarePackageId": package_id, "scanId": scan_id,
-                 "source": {"fileName": archive.name, "sha256": checksum, "sizeBytes": size},
-                 "artifacts": artifacts})
+                 "source": {"fileName": archive.name, "sha256": digest_value(scanned["checksum"]), "sizeBytes": size, "fileId": uploaded["id"]},
+                 "receipts": receipts, "artifacts": artifacts})
     trace({"event": "scan-evidence-ready", "packageId": package_id, "scanId": scan_id})
 
-def release():
-    report = json.loads(pathlib.Path("evidence/scan-report.json").read_text())
-    b = binding()
-    require(all(report.get(k) == v for k, v in b.items()), "Report binding mismatch")
-    require(report.get("status") == "COMPLETED" and
-            all(type(report["counts"].get(k)) is int and report["counts"][k] == 0 for k in ("critical", "high")),
+REPORT_FILES = {"vulns.json","vulns.pdf","sbom.json","vex.json"}
+RECEIPT_FILES = {"package.json","upload-file.json","scan-submission.json","scan-detail.json","scan-summary.json"}
+
+def read_evidence(name):
+    path=pathlib.Path("evidence") / name
+    require(path.is_file() and not path.is_symlink() and not path.parent.is_symlink(), "Missing or unsafe evidence file")
+    return path
+
+def verified_file_list(entries, expected):
+    require(isinstance(entries,list) and len(entries)==len(expected),"Incomplete evidence file list")
+    require(all(isinstance(x,dict) for x in entries),"Invalid evidence file entry")
+    require({x.get("fileName") for x in entries}==expected,"Unexpected or duplicate evidence file names")
+    result={}
+    for item in entries:
+        name=item["fileName"]
+        digest,size=digest_file(read_evidence(name))
+        require(digest==digest_value(item.get("checksum")) and size==item.get("fileSizeBytes"),
+                "Approved evidence integrity mismatch: "+name)
+        result[name]=(digest,size)
+    return result
+
+def approved_inputs():
+    b=binding()
+    expected=digest_value(env("SCAN_REPORT_SHA256"))
+    path=read_evidence("scan-report.json")
+    require(digest_file(path)[0]==expected,"Scan index differs from the approved SHA-256")
+    report=json.loads(path.read_text())
+    require(all(report.get(k)==v for k,v in b.items()),"Report binding mismatch")
+    require(report.get("status")=="COMPLETED" and
+            all(type(report["counts"].get(k)) is int and report["counts"][k]==0 for k in ("critical","high")),
             "Scan policy failed")
-    for artifact in report["artifacts"]:
-        name = artifact["fileName"]
-        require(name in {"vulns.json", "vulns.pdf", "sbom.json", "vex.json"}, "Unexpected artifact")
-        digest, size = digest_file(pathlib.Path("evidence") / name)
-        require(digest == digest_value(artifact["checksum"]) and size == artifact["fileSizeBytes"],
-                "Scan artifact integrity mismatch")
-    env("REVIEWER")
-    # There is no PRiSM contract and the supplied SODIACS vendor API does not
-    # define creation, attachment or publication of customer-visible versions.
-    # Do not mistake private SoftwarePackages upload for customer publication.
-    raise NotImplementedError("Live signing and publication blocked: PRiSM and product-version write contracts required")
+    verified_file_list(report.get("receipts"),RECEIPT_FILES)
+    reports=verified_file_list(report.get("artifacts"),REPORT_FILES)
+    detail=json.loads(read_evidence("scan-detail.json").read_text())
+    upload=json.loads(read_evidence("upload-file.json").read_text())
+    package=json.loads(read_evidence("package.json").read_text())
+    submission=json.loads(read_evidence("scan-submission.json").read_text())
+    summary=json.loads(read_evidence("scan-summary.json").read_text())
+    source=report["source"]
+    require(all(package.get(k)==v for k,v in b.items()) and
+            package.get("id")==report.get("softwarePackageId") and
+            submission.get("id")==detail.get("id")==summary.get("id")==report.get("scanId") and
+            submission.get("softwarePackageId")==detail.get("softwarePackageId")==report.get("softwarePackageId") and
+            detail.get("status")==summary.get("status")=="Completed" and
+            detail.get("scanType")==summary.get("scanType")=="ExtendedSoftwareScan" and
+            detail.get("vulnerabilityScanEnabled") is True and detail.get("sbomScanEnabled") is True and
+            summary.get("vulnerabilityCounts")==report.get("counts"),"SODIACS receipt identity/status mismatch")
+    files=detail.get("files")
+    require(isinstance(files,list) and len(files)==1,"Scan snapshot does not contain exactly one file")
+    # Use the checksum returned by SODIACS in the completed scan snapshot,
+    # not Git's commit SHA or a new archive. Cross-check against the upload receipt/index.
+    scanned=files[0]
+    digest=digest_value(scanned.get("checksum"))
+    require(digest==digest_value(upload.get("checksum"))==digest_value(source.get("sha256"))==digest_value(package.get("sourceChecksum"))
+            and upload.get("fileName")==scanned.get("fileName")==source.get("fileName")=="source-"+b["commit"]+".zip"
+            and upload.get("fileSizeBytes")==scanned.get("fileSizeBytes")==source.get("sizeBytes")==package.get("sourceSizeBytes")
+            and upload.get("checksumAlgorithm")=="SHA256" and upload.get("id")==source.get("fileId"),
+            "Software checksum/size does not match SODIACS upload and scan receipts")
+    return b,report,digest,reports,expected
+
+def sign():
+    # The live workflow is protected by the Jenkins approval and GitHub environment.
+    # REVIEWER is an audit value, not an independent authorization control.
+    require(env("PRISM_ENABLE_SIGNING")=="yes","Explicit PRiSM signing opt-in required")
+    reviewer=env("REVIEWER")
+    report_flag=env("SIGN_REPORT").lower()
+    require(report_flag in {"true","false"},"SIGN_REPORT must be true or false")
+    b,report,software_digest,reports,approved_digest=approved_inputs()
+    settings=load_prism_settings()
+    software_config=config_path(settings.get("software_config_path"))
+    report_config=config_path(settings.get("report_config_path")) if report_flag=="true" else None
+    client=Prism.from_environment(trace=prism_trace,settings=settings)
+    items=[("software",report["source"]["fileName"],software_digest,software_config)]
+    if report_config:
+        items.extend(("report",name,reports[name][0],report_config) for name in sorted(reports))
+    out=pathlib.Path("signing")
+    out.mkdir(mode=0o700,exist_ok=False)
+    receipts=[]
+    # Persist each result independently. An incomplete run never writes the completion manifest.
+    for kind,name,digest,config in items:
+        signature=client.sign_hash(digest,config)
+        sig_name=name+".sig"
+        with (out/sig_name).open("xb") as stream:
+            stream.write(signature)
+        signature_digest,signature_size=digest_file(out/sig_name)
+        receipt={"artifactType":kind,"fileName":name,"hashAlgorithm":"sha256","hash":digest,
+                 "configPath":config,"signatureFile":sig_name,"responseSignatureEncoding":"hex","signatureFileEncoding":"binary",
+                 "signatureSha256":signature_digest,"signatureSizeBytes":signature_size,
+                 "verificationStatus":"UNVERIFIED"}
+        dump(out/(name+".signing.json"),receipt)
+        receipts.append(receipt)
+        prism_trace({"event":"signature-received","artifact":name,"verificationStatus":"UNVERIFIED"})
+    dump(out/"signatures.json",{**b,"softwarePackageId":report["softwarePackageId"],"scanId":report["scanId"],
+         "approvedScanReportSha256":approved_digest,"reviewer":reviewer,
+         "status":"SIGNED_UNVERIFIED","publicationStatus":"BLOCKED","signReports":report_flag=="true",
+         "signatures":receipts})
+    prism_trace({"event":"signatures-saved","count":len(receipts),"publicationStatus":"BLOCKED"})
+
+def release():
+    # Do not use an obsolete release command to sign or bypass publication gates.
+    raise NotImplementedError("publication blocked: signature verification and SODIACS product-version write contracts required")
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or sys.argv[1] not in ("scan", "release"):
-        raise SystemExit("Usage: vendor_adapter.py scan|release")
+    if len(sys.argv) != 2 or sys.argv[1] not in ("scan", "sign", "release"):
+        raise SystemExit("Usage: vendor_adapter.py scan|sign|release")
     try:
         globals()[sys.argv[1]]()
     except (APIError, NotImplementedError) as exc:

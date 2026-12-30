@@ -5,7 +5,7 @@ on:
     inputs:
       phase:
         type: choice
-        options: [scan, release]
+        options: [scan, sign]
         required: true
       commit_sha:
         type: string
@@ -14,6 +14,9 @@ on:
         type: string
         required: true
       scan_run_id:
+        type: string
+        default: ''
+      scan_report_sha256:
         type: string
         default: ''
       sign_report:
@@ -33,6 +36,10 @@ jobs:
     environment: scan
     steps:
       # For production pin action versions to reviewed immutable commit SHAs.
+      - name: Confirm dispatch revision
+        env:
+          EXPECTED_COMMIT: ${{ inputs.commit_sha }}
+        run: test "$GITHUB_SHA" = "$EXPECTED_COMMIT"
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.commit_sha }}
@@ -51,12 +58,16 @@ jobs:
           name: scan-${{ inputs.correlation }}
           path: evidence/
           if-no-files-found: error
-  release:
-    if: inputs.phase == 'release'
+  sign:
+    if: inputs.phase == 'sign'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: controlled-release # REQUIRED: protect with required reviewers; restrict branches and actors
     steps:
+      - name: Confirm dispatch revision
+        env:
+          EXPECTED_COMMIT: ${{ inputs.commit_sha }}
+        run: test "$GITHUB_SHA" = "$EXPECTED_COMMIT"
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.commit_sha }}
@@ -67,21 +78,45 @@ jobs:
           path: evidence/
           run-id: ${{ inputs.scan_run_id }}
           github-token: ${{ github.token }}
-      - name: Validate evidence and invoke signing/publishing adapters
+      - name: Sign approved software and report hashes (no publication)
         env:
           PRISM_BASE: ${{ vars.PRISM_BASE }}
-          PRISM_TOKEN: ${{ secrets.PRISM_TOKEN }}
-          SODIACS_PUBLISH_BASE: ${{ vars.SODIACS_PUBLISH_BASE }}
-          SODIACS_PUBLISH_TOKEN: ${{ secrets.SODIACS_PUBLISH_TOKEN }}
+          PRISM_ENABLE_SIGNING: ${{ vars.PRISM_ENABLE_SIGNING }}
+          PRISM_IDENTITY_JSON: ${{ secrets.PRISM_IDENTITY_JSON }}
+          PRISM_SOFTWARE_CONFIG_PATH: ${{ vars.PRISM_SOFTWARE_CONFIG_PATH }}
+          PRISM_REPORT_CONFIG_PATH: ${{ vars.PRISM_REPORT_CONFIG_PATH }}
+          PRISM_SIGNATURE_ENCODING: ${{ vars.PRISM_SIGNATURE_ENCODING }}
+          PRISM_CLIENT_CERT_PEM: ${{ secrets.PRISM_CLIENT_CERT_PEM }}
+          PRISM_CLIENT_KEY_PEM: ${{ secrets.PRISM_CLIENT_KEY_PEM }}
+          PRISM_CA_PEM: ${{ secrets.PRISM_CA_PEM }}
+          PRISM_CLIENT_KEY_PASSWORD: ${{ secrets.PRISM_CLIENT_KEY_PASSWORD }}
+          SCAN_REPORT_SHA256: ${{ inputs.scan_report_sha256 }}
           COMMIT: ${{ inputs.commit_sha }}
           REPOSITORY: ${{ github.repository }}
           BRANCH: ${{ github.ref_name }}
           SIGN_REPORT: ${{ inputs.sign_report }}
           REVIEWER: ${{ inputs.reviewer }}
-        run: python3 ci/vendor_adapter.py release
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cert_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$cert_dir"' EXIT
+          test -n "$PRISM_CLIENT_CERT_PEM"
+          test -n "$PRISM_CLIENT_KEY_PEM"
+          printf '%s\n' "$PRISM_CLIENT_CERT_PEM" > "$cert_dir/client.pem"
+          printf '%s\n' "$PRISM_CLIENT_KEY_PEM" > "$cert_dir/client-key.pem"
+          export PRISM_CLIENT_CERT_FILE="$cert_dir/client.pem"
+          export PRISM_CLIENT_KEY_FILE="$cert_dir/client-key.pem"
+          if [ -n "$PRISM_CA_PEM" ]; then
+            printf '%s\n' "$PRISM_CA_PEM" > "$cert_dir/ca.pem"
+            export PRISM_CA_FILE="$cert_dir/ca.pem"
+          fi
+          unset PRISM_CLIENT_CERT_PEM PRISM_CLIENT_KEY_PEM PRISM_CA_PEM
+          python3 ci/vendor_adapter.py sign
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: release-${{ inputs.correlation }}
-          path: release/
-          if-no-files-found: error
+          name: sign-${{ inputs.correlation }}
+          path: signing/
+          if-no-files-found: warn
