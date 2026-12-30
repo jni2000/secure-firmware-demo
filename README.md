@@ -229,3 +229,22 @@ The separate integration kit now implements the supplied SODIACS vendor scan and
 ## PRiSM hash-signing update
 
 See `integration/README.md` and `integration/prism.config.example.json` for the separate staging client. New scans record the SODIACS checksum and immutable evidence index; the signing adapter sends software and optional report hashes only after review/opt-in. Signature responses are unverified and no publication is performed. The exact PRiSM YAML fields, authentication and verification policy must be confirmed.
+
+
+## SODIACS API key configuration
+
+The configuration example now contains one vendor key file for scan/publish
+and a separate customer key file. Existing configurations are accepted for
+simulation; migrate the file with `python3 migrate_sodiacs_config.py runtime/config.json`,
+set the tenant URLs and place the two keys in private files under
+runtime/secrets/ as described in integration/README.md. The local integration
+clients can load the private JSON through SODIACS_CONFIG_FILE; existing
+environment-based usage still works. Rebuild dashboard and terminal gateway
+to load their updated configuration schema (do not remove the Jenkins volume):
+
+```sh
+docker compose up -d --build --force-recreate --no-deps dashboard terminal-gateway
+```
+
+The Docker services still do not mount runtime/secrets and no new live vendor
+calls are triggered by this configuration change.

@@ -11,7 +11,7 @@ EXAMPLE = ROOT / "config.example.json"
 SCHEMA = {
     "github": ("account","repository","branch","user","ssh_key_file","api_token_file","known_hosts_file"),
     "prism": ("api_base_url","client_id","client_secret_file","api_token_file"),
-    "sodiacs": ("scan_api_base_url","publish_api_base_url","client_id","client_secret_file","scan_token_file","publish_token_file"),
+    "sodiacs": ("scan_api_base_url","publish_api_base_url","customer_api_base_url","api_key_header","vendor_api_key_file","customer_api_key_file"),
     "development": ("host_label","ip","ssh_port","ssh_user","ssh_key_file","known_hosts_file","ssh_auth"),
     "customer": ("host_label","ip","ssh_port","ssh_user","ssh_key_file","known_hosts_file","ssh_auth"),
     "terminal_gateway": ("enabled","browser_url","access_token_file"),
@@ -22,6 +22,20 @@ SCHEMA = {
 SECRET_FIELDS={section: tuple(k for k in keys if k.endswith("_file")) for section,keys in SCHEMA.items()}
 
 class ConfigError(ValueError): pass
+
+LEGACY_SODIACS_FIELDS={"scan_api_base_url","publish_api_base_url","client_id","client_secret_file",
+                       "scan_token_file","publish_token_file"}
+
+def normalize_sodiacs(section):
+    """Keep old simulation configs working; never implicitly reuse old credentials."""
+    if isinstance(section,dict) and set(section)==LEGACY_SODIACS_FIELDS:
+        return {"scan_api_base_url":section["scan_api_base_url"],
+                "publish_api_base_url":section["publish_api_base_url"],
+                "customer_api_base_url":section["scan_api_base_url"],
+                "api_key_header":"X-API-KEY",
+                "vendor_api_key_file":"secrets/sodiacs_vendor_api_key",
+                "customer_api_key_file":"secrets/sodiacs_customer_api_key"}
+    return section
 
 def is_url(value, schemes):
     try:
@@ -49,6 +63,7 @@ class Configuration:
             raise ConfigError("Config fields must match config.example.json")
         if d["mode"]!="simulation":
             raise ConfigError("Only simulation mode is supported; live vendor operations are not implemented")
+        d["sodiacs"]=normalize_sodiacs(d["sodiacs"])
         # Existing manual-git configurations were key-only. Preserve their
         # behavior unless the operator explicitly selects password login.
         for role in ("development","customer"):
@@ -73,6 +88,13 @@ class Configuration:
                 if key.endswith("_url"):
                     schemes={"http","https"} if section in {"jenkins","terminal_gateway"} else {"https"}
                     if not is_url(value,schemes): raise ConfigError(f"Invalid URL: {field}; credentials/query/fragment prohibited")
+        sodiacs=d["sodiacs"]
+        if sodiacs["api_key_header"]!="X-API-KEY":
+            raise ConfigError("SODIACS API key header must be X-API-KEY")
+        vendor=self.secret_path("sodiacs","vendor_api_key_file")
+        customer=self.secret_path("sodiacs","customer_api_key_file")
+        if vendor is None or customer is None or vendor.resolve()==customer.resolve():
+            raise ConfigError("SODIACS vendor and customer require separate API key files")
         if not re.fullmatch(r"[A-Za-z0-9_.-]+",d["github"]["account"]) or not re.fullmatch(r"[A-Za-z0-9_.-]+",d["github"]["repository"]):
             raise ConfigError("GitHub account and repository must be separate names")
         if d["jenkins"]["job"]!="secure-firmware-manual-demo":
@@ -133,7 +155,7 @@ class Configuration:
             "configuration_source": "example defaults" if self.path==EXAMPLE else "local JSON",
             "github": {k:d["github"][k] for k in ("account","repository","branch","user")},
             "prism": {"api_base_url":d["prism"]["api_base_url"]},
-            "sodiacs": {k:d["sodiacs"][k] for k in ("scan_api_base_url","publish_api_base_url")},
+            "sodiacs": {k:d["sodiacs"][k] for k in ("scan_api_base_url","publish_api_base_url","customer_api_base_url","api_key_header")},
             "development": {k:d["development"][k] for k in ("host_label","ip","ssh_port","ssh_user","ssh_auth")},
             "customer": {k:d["customer"][k] for k in ("host_label","ip","ssh_port","ssh_user","ssh_auth")},
             "terminal_gateway": {"enabled":d["terminal_gateway"]["enabled"],"browser_url":d["terminal_gateway"]["browser_url"]},

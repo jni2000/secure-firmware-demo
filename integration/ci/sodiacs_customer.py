@@ -2,13 +2,12 @@
 """Manual, read-only SODIACS product/version browsing and verified file download."""
 import argparse
 import json
-import os
 import sys
-from sodiacs_client import APIError, Sodiacs, key_from_env_or_file, segment
+from sodiacs_client import APIError, Sodiacs, sodiacs_connection, segment
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--base", default=os.environ.get("SODIACS_CUSTOMER_BASE"), help="Tenant WebAPI base")
+    p.add_argument("--base", help="Tenant WebAPI base (environment mode only)")
     p.add_argument("--cdn-host", action="append", default=[], help="Exact approved CDN hostname (repeatable)")
     sub = p.add_subparsers(dest="command", required=True)
     def paging(parser):
@@ -23,15 +22,13 @@ def main():
     download.add_argument("--output-dir", default=".")
     download.add_argument("--accept-license-export", action="store_true", help="Confirm acceptance of all applicable license and export-control agreements")
     a = p.parse_args()
-    if not a.base:
-        p.error("Set SODIACS_CUSTOMER_BASE or --base")
     if a.command == "download" and (not a.accept_license_export or not a.cdn_host):
         p.error("Read applicable agreements, explicitly accept them, and configure the approved CDN hostname(s)")
     if hasattr(a, "page") and not (a.page >= 1 and 1 <= a.page_size <= 200):
         p.error("page must be >=1 and page-size must be 1–200")
     try:
-        key = key_from_env_or_file("SODIACS_CUSTOMER_KEY", "SODIACS_CUSTOMER_KEY_FILE")
-        c = Sodiacs(a.base, key)
+        base, key = sodiacs_connection("customer", a.base)
+        c = Sodiacs(base, key)
         if a.command == "download":
             result = c.download_customer(a.version_id, a.file_id, a.output_dir,
                                          cdn_hosts=a.cdn_host, accept_terms=a.accept_license_export)

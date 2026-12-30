@@ -79,6 +79,71 @@ def key_from_env_or_file(env_name, file_name):
         return key_from_file(os.environ[file_name])
     raise APIError(f"Set {env_name} or {file_name}")
 
+SODIACS_CONFIG_FIELDS={"scan_api_base_url","publish_api_base_url","customer_api_base_url",
+                       "api_key_header","vendor_api_key_file","customer_api_key_file"}
+ROLE_SETTINGS={
+    "scan":("scan_api_base_url","vendor_api_key_file","SODIACS_SCAN_BASE",
+            ("SODIACS_VENDOR_API_KEY","SODIACS_VENDOR_API_KEY_FILE"),
+            ("SODIACS_SCAN_TOKEN","SODIACS_SCAN_KEY_FILE")),
+    "publish":("publish_api_base_url","vendor_api_key_file","SODIACS_PUBLISH_BASE",
+               ("SODIACS_VENDOR_API_KEY","SODIACS_VENDOR_API_KEY_FILE"),None),
+    "customer":("customer_api_base_url","customer_api_key_file","SODIACS_CUSTOMER_BASE",
+                ("SODIACS_CUSTOMER_API_KEY","SODIACS_CUSTOMER_API_KEY_FILE"),
+                ("SODIACS_CUSTOMER_KEY","SODIACS_CUSTOMER_KEY_FILE"))
+}
+
+def configured_key_path(folder,value):
+    require(isinstance(value,str) and bool(value) and not any(ord(c)<32 for c in value),"Invalid API key file reference")
+    ref=pathlib.Path(value)
+    require(not ref.is_absolute() and len(ref.parts)>=2 and ref.parts[0]=="secrets"
+            and ".." not in ref.parts,"API key files must be relative paths under secrets/")
+    p=folder/ref
+    secret_dir=folder/"secrets"
+    require(not any(q.is_symlink() for q in [p,*p.parents] if q==secret_dir or secret_dir in q.parents),
+            "API key path must not contain symlinks")
+    require(p.resolve().is_relative_to(secret_dir.resolve()),"API key file outside secrets directory")
+    return p
+
+def sodiacs_connection(role, base_override=None):
+    """Select a role-specific base and key. Never load the other role's key contents.
+
+    An explicitly selected private JSON takes precedence over environment
+    credentials. CLI base overrides are refused in JSON mode to avoid sending
+    a configured key to an accidentally overridden host.
+    """
+    require(role in ROLE_SETTINGS,"Unknown SODIACS connection role")
+    url_field,key_field,base_env,canonical,legacy=ROLE_SETTINGS[role]
+    config=os.environ.get("SODIACS_CONFIG_FILE")
+    if config:
+        require(base_override is None,"Do not combine --base with SODIACS_CONFIG_FILE")
+        path=pathlib.Path(config).expanduser()
+        try:
+            require(path.is_file() and not path.is_symlink() and not(path.stat().st_mode & 0o077),
+                    "SODIACS config must be a private regular file (0600 or 0400)")
+            require(path.stat().st_size<=262144,"SODIACS config file too large")
+            data=json.loads(path.read_text(encoding="utf-8"))
+            require(isinstance(data,dict),"Invalid SODIACS config")
+            section=data.get("sodiacs",data)
+            require(isinstance(section,dict) and set(section)==SODIACS_CONFIG_FIELDS,
+                    "Update the SODIACS configuration to the API key schema")
+            require(section["api_key_header"]=="X-API-KEY","SODIACS API key header must be X-API-KEY")
+            # Validate both references without reading the other role's key file.
+            vendor=configured_key_path(path.parent,section["vendor_api_key_file"])
+            customer=configured_key_path(path.parent,section["customer_api_key_file"])
+            require(vendor.resolve()!=customer.resolve(),"Vendor and customer must use separate API key files")
+            base=section[url_field]
+            require(isinstance(base,str) and bool(base),"Missing SODIACS API base URL")
+            return base,key_from_file(vendor if key_field=="vendor_api_key_file" else customer)
+        except (OSError,ValueError) as exc:
+            raise APIError("Cannot read SODIACS configuration or selected private key file") from None
+    base=base_override or os.environ.get(base_env)
+    require(bool(base),f"Set {base_env} or SODIACS_CONFIG_FILE")
+    if any(os.environ.get(name) for name in canonical):
+        return base,key_from_env_or_file(*canonical)
+    if legacy and any(os.environ.get(name) for name in legacy):
+        return base,key_from_env_or_file(*legacy)
+    raise APIError(f"Set {canonical[0]}, {canonical[1]} or SODIACS_CONFIG_FILE")
+
 def json_body(response):
     data = response.read(MAX_JSON + 1)
     require(len(data) <= MAX_JSON, "JSON response too large")

@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from sodiacs_client import APIError, Sodiacs, digest_file, digest_value, key_from_env_or_file, require
+from sodiacs_client import APIError, Sodiacs, digest_file, digest_value, sodiacs_connection, require
 from prism_client import Prism, config_path, load_prism_settings
 
 def env(name):
@@ -38,8 +38,7 @@ def dump(path, data):
 
 def scan():
     b = binding()
-    base = env("SODIACS_SCAN_BASE")
-    key = key_from_env_or_file("SODIACS_SCAN_TOKEN", "SODIACS_SCAN_KEY_FILE")
+    base, key = sodiacs_connection("scan")
     # Explicit opt-in: do not transfer source merely because a key was configured.
     require(env("SODIACS_ENABLE_UPLOAD") == "yes", "Source upload requires explicit SODIACS_ENABLE_UPLOAD=yes")
     seconds = int(os.environ.get("SODIACS_SCAN_TIMEOUT", "1200"))

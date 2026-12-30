@@ -47,7 +47,7 @@ jobs:
       - name: Scan pinned commit
         env:
           SODIACS_SCAN_BASE: ${{ vars.SODIACS_SCAN_BASE }}
-          SODIACS_SCAN_TOKEN: ${{ secrets.SODIACS_SCAN_TOKEN }} # API key, sent as X-API-KEY
+          SODIACS_VENDOR_API_KEY: ${{ secrets.SODIACS_VENDOR_API_KEY || secrets.SODIACS_SCAN_TOKEN }} # shared scan/publish vendor key, sent as X-API-KEY
           SODIACS_ENABLE_UPLOAD: ${{ vars.SODIACS_ENABLE_UPLOAD }} # explicit yes after confirming ZIP support and upload authorization
           COMMIT: ${{ inputs.commit_sha }}
           REPOSITORY: ${{ github.repository }}

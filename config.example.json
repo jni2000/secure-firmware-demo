@@ -16,12 +16,12 @@
     "api_token_file": "secrets/prism_api_token"
   },
   "sodiacs": {
-    "scan_api_base_url": "https://sodiacs.example/api/v1",
-    "publish_api_base_url": "https://sodiacs.example/api/v1",
-    "client_id": "your-sodiacs-client-id",
-    "client_secret_file": "secrets/sodiacs_client_secret",
-    "scan_token_file": "secrets/sodiacs_scan_token",
-    "publish_token_file": "secrets/sodiacs_publish_token"
+    "scan_api_base_url": "https://your-vendor.sodiacs-staging.com/WebAPI",
+    "publish_api_base_url": "https://your-vendor.sodiacs-staging.com/WebAPI",
+    "customer_api_base_url": "https://your-vendor.sodiacs-staging.com/WebAPI",
+    "api_key_header": "X-API-KEY",
+    "vendor_api_key_file": "secrets/sodiacs_vendor_api_key",
+    "customer_api_key_file": "secrets/sodiacs_customer_api_key"
   },
   "development": {
     "host_label": "ubuntu-dev",

@@ -43,7 +43,7 @@ future live template. Protect reviewed workflow/adapter changes. In the GitHub
 scan environment, set:
 
 - Variable SODIACS_SCAN_BASE: tenant WebAPI base.
-- Secret SODIACS_SCAN_TOKEN: vendor API key (legacy variable name; value is an API key).
+- Secret SODIACS_VENDOR_API_KEY: shared vendor scan/publish API key. The legacy SODIACS_SCAN_TOKEN secret remains a scan-only fallback during upgrades.
 - Variable SODIACS_ENABLE_UPLOAD: yes, **only after** confirming authorization
   and that SODIACS accepts ZIP snapshots of the repository. Without opt-in no
   upload is made.
@@ -56,7 +56,7 @@ Use a fresh checkout with no evidence/ directory. Set the key file privately
 
 ```sh
 export SODIACS_SCAN_BASE=https://YOUR_VENDOR.sodiacs-staging.com/WebAPI
-export SODIACS_SCAN_KEY_FILE="$HOME/.config/sodiacs/vendor-key"
+export SODIACS_VENDOR_API_KEY_FILE="$HOME/.config/sodiacs/vendor-key"
 export REPOSITORY=YOUR_OWNER/YOUR_SOFTWARE_REPO
 export BRANCH=main
 export COMMIT="$(git rev-parse HEAD)"
@@ -94,7 +94,7 @@ uploaded scan package is not a published ProductVersion.
 
 ```sh
 export SODIACS_CUSTOMER_BASE=https://YOUR_VENDOR.sodiacs-staging.com/WebAPI
-export SODIACS_CUSTOMER_KEY_FILE="$HOME/.config/sodiacs/customer-key"
+export SODIACS_CUSTOMER_API_KEY_FILE="$HOME/.config/sodiacs/customer-key"
 CLIENT=/absolute/path/to/scure-firmware-demo/integration/ci/sodiacs_customer.py
 python3 "$CLIENT" products
 python3 "$CLIENT" release-types PRODUCT_ID
@@ -241,3 +241,67 @@ the old phase=release. The obsolete local release command fails closed.
 - SODIACS product-version writes, attaching software/reports/signatures,
   publishing, confirmation and the customer release ID/CDN host.
 - Live dashboard wiring (current fixed demo still uses synthetic markers).
+
+
+## Shared vendor key and separate downloader key
+
+The root config.example.json (and migrated runtime/config.json) now uses:
+
+```json
+"sodiacs": {
+  "scan_api_base_url": "https://your-vendor.sodiacs-staging.com/WebAPI",
+  "publish_api_base_url": "https://your-vendor.sodiacs-staging.com/WebAPI",
+  "customer_api_base_url": "https://your-vendor.sodiacs-staging.com/WebAPI",
+  "api_key_header": "X-API-KEY",
+  "vendor_api_key_file": "secrets/sodiacs_vendor_api_key",
+  "customer_api_key_file": "secrets/sodiacs_customer_api_key"
+}
+```
+
+Replace the tenant URLs. Use the production host only when authorized. Each
+referenced file contains exactly one API key (a trailing newline is fine), not
+a header or JSON object, and must be a private regular file (0600 or 0400).
+The vendor key is selected for both scan and future publication. Customer
+operations select only the customer key. X-API-KEY is fixed and cannot be
+overridden, and is not forwarded to the CDN on the signed download redirect.
+
+For existing installations run, from the demo root:
+
+```sh
+python3 migrate_sodiacs_config.py runtime/config.json
+nano runtime/config.json
+```
+
+The migration backs up the prior JSON and retains scan/publish URLs and all
+other sections; customer URL initially copies the scan URL. It does not copy,
+read, overwrite or delete old secret files. Create the new key files or
+explicitly point to the correct previously stored keys under secrets/. Never
+point both key references to the same file. When terminals use separate Ubuntu
+accounts, keep the downloader key exclusively with the customer account and
+vendor key exclusively with the developer/authorized runner; separate files
+alone do not isolate two sessions running under the same OS user.
+
+For local manual integration clients, select the private runtime JSON
+explicitly. It must be mode 0600/0400:
+
+```sh
+export SODIACS_CONFIG_FILE="/absolute/path/to/scure-firmware-demo/runtime/config.json"
+# Developer: also supply REPOSITORY, BRANCH, COMMIT, SODIACS_ENABLE_UPLOAD as above.
+# Customer: use sodiacs_customer.py products or other explicit commands as above.
+```
+
+In JSON mode each client reads only its selected role's key; the other key
+file need not exist on that role's machine. If the customer is a different OS
+account or host, give it a separate private config with the same SODIACS schema
+and separate secrets directory. It can contain just the SODIACS object (or a
+top-level {"sodiacs": ...} wrapping object); do not copy the vendor key into it.
+The JSON takes precedence over environment credentials; unset
+SODIACS_CONFIG_FILE to use the separate role-specific environment settings
+from earlier examples. Do not combine --base with JSON mode.
+
+For GitHub Actions, configure SODIACS_VENDOR_API_KEY under the protected scan
+environment. The eventual publication workflow will use that same vendor API
+key. Never make the vendor credential available to customer jobs. The
+SODIACS_CUSTOMER_API_KEY setting/file is for the manual customer utility.
+The simulation dashboard and terminal gateway do not mount these secrets.
+Publication API calls and live dashboard event wiring are still pending.
