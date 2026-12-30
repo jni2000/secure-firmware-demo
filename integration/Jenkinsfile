@@ -54,9 +54,12 @@ pipeline {
           done
           test "$run_state" = "completed success"
           gh run download "$SCAN_RUN_ID" -R "$REPOSITORY" -n "scan-$CORRELATION" -D evidence
-          jq -e --arg sha "$COMMIT_SHA" '.commit == $sha and .status == "COMPLETED" and .counts.critical == 0 and .counts.high == 0' evidence/scan-report.json
         '''
         archiveArtifacts artifacts: 'evidence/**', fingerprint: true
+        sh '''
+          set -eu
+          jq -e --arg sha "$COMMIT_SHA" --arg repo "$REPOSITORY" --arg branch "$BRANCH" '.commit == $sha and .repository == $repo and .branch == $branch and .status == "COMPLETED" and .counts.critical == 0 and .counts.high == 0' evidence/scan-report.json
+        '''
       }
     }
     stage('Human approval') {

@@ -10,7 +10,7 @@ This edition intentionally replaces the old browser-only source editor, simulate
 - Customer manually clones or pulls/fetches from the real GitHub repository in the separate SSH session, verifies/checks out the indicated commit and manually runs the software project's own build commands. The dashboard does not run Git, download, edit, compile or build anything on either host.
 - The customer can confirm the actual retrieved commit and attest that the manual build completed. These are operator-reported statuses, not independently verified Git or image build results.
 
-**Important limits:** The vendor contract adapter is still not implemented for real PRiSM signing and SODIACS publication. Publication and notification in this demo are explicitly synthetic. Actual GitHub Actions monitoring/push event ingestion is not wired to the fixed demo job; start it manually using the reported SHA after your push. The separate `integration/` templates from v2 are retained as the future live pipeline scaffold; that adapter deliberately fails closed pending real APIs. Nothing provisions, modifies or pushes your own software repository automatically.
+**Important limits:** The vendor contract adapter is still not implemented for real PRiSM signing and SODIACS publication. Publication and notification in this demo are explicitly synthetic. Actual GitHub Actions monitoring/push event ingestion is not wired to the fixed demo job; start it manually using the reported SHA after your push. The separate `integration/` templates from v2 are retained as the future live pipeline scaffold; the scan adapter now implements the supplied scan contract; release deliberately fails closed pending PRiSM and publication contracts. Nothing provisions, modifies or pushes your own software repository automatically.
 
 ## Apply the patch
 
@@ -221,3 +221,7 @@ node --check terminal/web/terminal.js
 Unit and loopback tests exercise dashboard HTTP, commit-bound notification rules, denied origin/token requests, fixed profile/verified-host options and real PTY input/output with a test process. Full Docker image builds, SSH authentication against your Ubuntu accounts, actual Jenkins controller runtime and browser visual/xterm rendering are not tested in the generation environment. Validate with your real host keys, users, repo and build toolchain.
 
 References: https://xtermjs.org/docs/guides/download/ ; https://man.openbsd.org/ssh_config.5 ; https://www.jenkins.io/doc/book/using/remote-access-api/
+
+## SODIACS scan and customer API update
+
+The separate integration kit now implements the supplied SODIACS vendor scan and customer read/download contracts. See `integration/README.md` for staging and customer commands. The demo remains unchanged; no live vendor operation is wired to the dashboard and signing/publication are blocked pending their contracts.
