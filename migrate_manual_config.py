@@ -9,8 +9,9 @@ old=json.loads(a.config.read_text())
 if old.get("mode")!="simulation": p.error("Expected v2 simulation configuration")
 for k in ("customer","terminal_gateway"):
     old.setdefault(k,template[k])
+old["development"].setdefault("ssh_auth","key")
 if old["development"]["ssh_key_file"].startswith("secrets/"):
-    old["development"]["ssh_key_file"]=template["development"]["ssh_key_file"]
+    old["development"]["ssh_key_file"]="terminal-secrets/developer_key"
 if old["development"]["known_hosts_file"].startswith("secrets/"):
     old["development"]["known_hosts_file"]=template["development"]["known_hosts_file"]
 old["jenkins"]["job"]=template["jenkins"]["job"]
@@ -21,4 +22,4 @@ temp=a.config.with_name(a.config.name+".tmp")
 fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
 with os.fdopen(fd,"w") as f:json.dump(old,f,indent=2);f.write("\n")
 os.replace(temp,a.config)
-print("Added manual terminals; install authorized login keys/known_hosts in the configured terminal-secrets directory. No credentials were copied.")
+print("Added manual terminals; configure SSH authentication and verified known_hosts in the configured terminal-secrets directory. No credentials were copied.")

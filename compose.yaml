@@ -27,6 +27,9 @@ services:
     build:
       context: .
       dockerfile: terminal/Dockerfile
+      args:
+        LOCAL_UID: "${LOCAL_UID:-1000}"
+        LOCAL_GID: "${LOCAL_GID:-1000}"
     user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
     network_mode: host
     environment:

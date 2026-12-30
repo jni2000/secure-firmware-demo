@@ -13,5 +13,12 @@ COPY terminal/web/ /app/web/
 COPY --from=terminal-assets /assets/node_modules/@xterm/xterm/lib/xterm.js /app/web/vendor/xterm.js
 COPY --from=terminal-assets /assets/node_modules/@xterm/xterm/css/xterm.css /app/web/vendor/xterm.css
 COPY --from=terminal-assets /assets/node_modules/@xterm/addon-fit/lib/addon-fit.js /app/web/vendor/addon-fit.js
-USER 10001:10001
+# OpenSSH requires a passwd entry for the non-root runtime UID.
+# Match the host user so the private mounted config/known_hosts are readable.
+ARG LOCAL_UID=1000
+ARG LOCAL_GID=1000
+RUN set -eu; test "$LOCAL_UID" -gt 0; test "$LOCAL_GID" -gt 0; \
+    if ! getent group "$LOCAL_GID" >/dev/null; then groupadd --gid "$LOCAL_GID" "firmware-gateway-$LOCAL_GID"; fi; \
+    if ! getent passwd "$LOCAL_UID" >/dev/null; then useradd --uid "$LOCAL_UID" --gid "$LOCAL_GID" --no-create-home --home-dir /tmp --shell /usr/sbin/nologin "firmware-gateway-$LOCAL_UID"; fi
+USER ${LOCAL_UID}:${LOCAL_GID}
 CMD ["python","/app/gateway.py"]

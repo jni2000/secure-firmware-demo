@@ -45,7 +45,14 @@ pipeline {
         }
         sh '''
           set -eu
-          gh run watch "$SCAN_RUN_ID" -R "$REPOSITORY" --exit-status
+          # Poll Actions status with the narrow Actions permission, not gh run watch.
+          run_state=""
+          for n in $(seq 1 360); do
+            run_state=$(gh api "repos/$REPOSITORY/actions/runs/$SCAN_RUN_ID" --jq '.status + " " + (.conclusion // "")')
+            case "$run_state" in "completed "*) break ;; esac
+            sleep 5
+          done
+          test "$run_state" = "completed success"
           gh run download "$SCAN_RUN_ID" -R "$REPOSITORY" -n "scan-$CORRELATION" -D evidence
           jq -e --arg sha "$COMMIT_SHA" '.commit == $sha and .status == "COMPLETED" and .counts.critical == 0 and .counts.high == 0' evidence/scan-report.json
         '''
@@ -80,7 +87,14 @@ pipeline {
             sleep 5
           done
           test -n "$run"
-          gh run watch "$run" -R "$REPOSITORY" --exit-status
+          # Poll Actions status with the narrow Actions permission, not gh run watch.
+          run_state=""
+          for n in $(seq 1 360); do
+            run_state=$(gh api "repos/$REPOSITORY/actions/runs/$run" --jq '.status + " " + (.conclusion // "")')
+            case "$run_state" in "completed "*) break ;; esac
+            sleep 5
+          done
+          test "$run_state" = "completed success"
           gh run download "$run" -R "$REPOSITORY" -n "release-$CORRELATION" -D release
         '''
         archiveArtifacts artifacts: 'release/**', fingerprint: true

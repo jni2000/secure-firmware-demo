@@ -25,4 +25,4 @@ if [ ! -e .env ]; then
   chmod 600 .env
 fi
 printf 'Configuration ready: %s/runtime/config.json\n' "$(pwd)"
-printf 'Edit it and add only the dashboard Jenkins API token under runtime/jenkins-secrets (other future credentials stay in runtime/secrets). Configure terminal SSH login keys and verified known_hosts in runtime/terminal-secrets. Then run docker compose up --build -d.\n'
+printf 'Edit it and add only the dashboard Jenkins API token under runtime/jenkins-secrets (other future credentials stay in runtime/secrets). Configure SSH users and verified known_hosts in runtime/terminal-secrets. Password mode prompts in the terminal; key mode requires a private key. Then run docker compose up --build -d.\n'

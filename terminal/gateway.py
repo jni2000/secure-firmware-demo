@@ -40,18 +40,31 @@ def ssh_command(config,role):
     if role not in ROLES: raise ConfigError("Unknown terminal role")
     section=ROLES[role]
     profile=config.data[section]
-    for field in ("ssh_key_file","known_hosts_file"):
-        if not config.secret_present(section,field):
-            raise ConfigError(f"{role}: {field} missing, unreadable or permissions must be 0600/0400")
-    key=str(config.secret_path(section,"ssh_key_file"))
+    if not config.secret_present(section,"known_hosts_file"):
+        raise ConfigError(f"{role}: known_hosts_file missing, unreadable or permissions must be 0600/0400")
     known=str(config.secret_path(section,"known_hosts_file"))
-    return ["/usr/bin/ssh","-F","/dev/null","-tt",
-            "-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o",f"UserKnownHostsFile={known}",
-            "-o","GlobalKnownHostsFile=/dev/null","-o","IdentitiesOnly=yes",
-            "-o","ForwardAgent=no","-o","ForwardX11=no","-o","ClearAllForwardings=yes",
-            "-o","PermitLocalCommand=no","-o","PasswordAuthentication=no","-o","KbdInteractiveAuthentication=no",
-            "-o","ServerAliveInterval=30","-o","ServerAliveCountMax=3","-o","ConnectTimeout=10",
-            "-i",key,"-p",str(profile["ssh_port"]),"--",profile["ssh_user"]+"@"+profile["ip"]]
+    argv=["/usr/bin/ssh","-F","/dev/null","-tt",
+          "-o","StrictHostKeyChecking=yes","-o",f"UserKnownHostsFile={known}",
+          "-o","GlobalKnownHostsFile=/dev/null","-o","IdentitiesOnly=yes",
+          "-o","ForwardAgent=no","-o","ForwardX11=no","-o","ClearAllForwardings=yes",
+          "-o","PermitLocalCommand=no","-o","EscapeChar=none",
+          "-o","ServerAliveInterval=30","-o","ServerAliveCountMax=3","-o","ConnectTimeout=10"]
+    if profile["ssh_auth"]=="password":
+        # OpenSSH prompts through its controlling PTY; no password is
+        # collected by a web form or stored in config, argv, or environment.
+        argv += ["-o","BatchMode=no","-o","PubkeyAuthentication=no",
+                 "-o","PasswordAuthentication=yes","-o","KbdInteractiveAuthentication=yes",
+                 "-o","PreferredAuthentications=keyboard-interactive,password",
+                 "-o","NumberOfPasswordPrompts=3"]
+    elif profile["ssh_auth"]=="key":
+        if not config.secret_present(section,"ssh_key_file"):
+            raise ConfigError(f"{role}: ssh_key_file missing, unreadable or permissions must be 0600/0400")
+        key=str(config.secret_path(section,"ssh_key_file"))
+        argv += ["-o","BatchMode=yes","-o","PasswordAuthentication=no",
+                 "-o","KbdInteractiveAuthentication=no","-i",key]
+    else:
+        raise ConfigError("Invalid SSH authentication mode")
+    return argv+["-p",str(profile["ssh_port"]),"--",profile["ssh_user"]+"@"+profile["ip"]]
 
 def get_token(config):
     if not config.secret_present("terminal_gateway","access_token_file"):
@@ -191,7 +204,7 @@ async def terminal_ws(request):
         SESSIONS.add(role); acquired=True
         proc=Pty(argv,size(hello["cols"],80,20,400),size(hello["rows"],24,5,150))
         # "connecting" means an SSH client has launched, not that authentication succeeded.
-        await ws.send_json({"status":"connecting","message":"SSH client launched. Confirm the remote prompt before continuing."})
+        await ws.send_json({"status":"connecting","message":"SSH client launched. Enter your SSH password if prompted. Confirm the remote shell before continuing."})
         async def output():
             while True:
                 chunk=await proc.read()

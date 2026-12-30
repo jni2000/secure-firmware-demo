@@ -1,5 +1,5 @@
 # Secure Firmware Release Control — manual Git terminal patch
-Version 2.1.0-manual-git (patch against secure-firmware-ubuntu.zip / v2.0)
+Version 2.1.1-manual-git — interactive password SSH update (on top of v2.1.0)
 
 This edition intentionally replaces the old browser-only source editor, simulated Git commands, and synthetic package/build automation. It is for a demonstration using **your own software repository** and manual Git actions in two real remote shells.
 
@@ -52,6 +52,23 @@ The gateway container uses Linux host networking specifically to connect to your
 
 This is an authorized single-user lab architecture, **not a secure multi-user production terminal product**. The two terminal roles use the same local gateway unlock token in this demo, so the operator can use both; use distinct OS accounts and separate credential scopes. Any person with the unlock token and browser access may use the configured SSH accounts; do not expose these services to an untrusted network. For remote administration, use an authenticated SSH tunnel.
 
+## Upgrade existing manual-git installation to password SSH
+
+Apply the password-SSH follow-up patch in your existing demo repository (after the manual-git patch). Then run:
+
+```sh
+git apply --check /path/to/secure-firmware-ssh-password.patch
+git apply /path/to/secure-firmware-ssh-password.patch
+python3 migrate_ssh_password.py runtime/config.json
+nano runtime/config.json
+```
+
+The migration preserves your GitHub, PRiSM, SODIACS, Jenkins, host, port and existing SSH usernames; it changes both authentication modes to password and clears the two key references. It creates a private, non-overwritten `runtime/config.json.pre-password` backup. To specify different existing login usernames, pass `--developer-user YOUR_DEV_USER --customer-user YOUR_CUSTOMER_USER` to the migration. Existing configurations without the new field retain key authentication unless migrated. Close any open terminal sessions before rebuilding. Rebuild dashboard and gateway only; Jenkins state is preserved:
+
+```sh
+docker compose up -d --build --force-recreate --no-deps dashboard terminal-gateway
+```
+
 ## Configure the two real SSH sessions
 
 On your Ubuntu machine ensure OpenSSH server is installed and running, and both intended login accounts are authorized on the machine (or on the two configured hosts). If handling package installation/sshd setup, follow your site's approved Ubuntu procedure. Use non-root accounts with only required filesystem and Git permissions. You may use the same physical host and distinct users/worktrees initially, or the same authorized account with two separate clone directories. These are SSH login users, which need not equal your GitHub username.
@@ -64,7 +81,8 @@ In `runtime/config.json` set:
   "ip": "127.0.0.1",
   "ssh_port": 22,
   "ssh_user": "developer",
-  "ssh_key_file": "terminal-secrets/developer_key",
+  "ssh_auth": "password",
+  "ssh_key_file": "",
   "known_hosts_file": "terminal-secrets/developer_known_hosts"
 },
 "customer": {
@@ -72,7 +90,8 @@ In `runtime/config.json` set:
   "ip": "127.0.0.1",
   "ssh_port": 22,
   "ssh_user": "customer",
-  "ssh_key_file": "terminal-secrets/customer_key",
+  "ssh_auth": "password",
+  "ssh_key_file": "",
   "known_hosts_file": "terminal-secrets/customer_known_hosts"
 },
 "terminal_gateway": {
@@ -84,20 +103,35 @@ In `runtime/config.json` set:
 
 This excerpt has no enclosing object; edit those sections within the supplied full JSON. If running the gateway natively, the same host configuration applies. Both GitHub account and repository fields should identify **your actual software repository**, not necessarily the `scure-firmware-demo` dashboard code repository. Set the branch and GitHub user as appropriate.
 
-Supply the two dedicated SSH login private keys at the configured paths, using keys and public-key enrollment authorized by the host account owner. Verify and install each host's actual SSH public host key in its corresponding known_hosts file (standard OpenSSH known_hosts format; use bracketed host:port for nonstandard ports). Verify a new host key through an independent trusted channel; do not disable checking or blindly trust network scans. The gateway uses BatchMode and no password/passphrase prompt; use dedicated login keys compatible with your organization's unattended key policy, not your personal GitHub key and not a key whose passphrase was stripped. Key permissions must be 0600 or 0400, with no symlinks. If your policy requires an agent or certificate with other authentication, this implementation needs that approved adaptation.
+The default is interactive username/password SSH. The OpenSSH client prompts inside the unlocked terminal and does not echo your password. Do not add passwords or one-time codes to JSON, files, command arguments, or chat. The SSH server must already permit your approved interactive authentication method; do not change host login policy merely for this demo. Use ordinary accounts, not root.
+
+Strict host-key checking remains mandatory. If both profiles are on this Ubuntu machine at 127.0.0.1 port 22, and its running SSH server uses the standard ED25519 host key, prepare both known_hosts files from the trusted local public host key. First check the fingerprint against the server key you trust. Run the following as your ordinary demo user:
 
 ```sh
-chmod 600 runtime/terminal-secrets/developer_key runtime/terminal-secrets/developer_known_hosts
-chmod 600 runtime/terminal-secrets/customer_key runtime/terminal-secrets/customer_known_hosts
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+mkdir -p runtime/terminal-secrets
+chmod 700 runtime/terminal-secrets
+umask 077
+awk 'NR==1 {print "127.0.0.1", $1, $2}' /etc/ssh/ssh_host_ed25519_key.pub > runtime/terminal-secrets/developer_known_hosts
+cp runtime/terminal-secrets/developer_known_hosts runtime/terminal-secrets/customer_known_hosts
+chmod 600 runtime/terminal-secrets/developer_known_hosts runtime/terminal-secrets/customer_known_hosts
 ```
 
-Test the two exact SSH login profiles from Ubuntu before starting the gateway, using the verified known_hosts files:
+Only use those commands when both configured profiles actually refer to that server and port. For other hosts, use independently verified host public keys and the matching configured host (or bracketed host:port for a nonstandard SSH port); never blindly accept a scanned key. Preserve existing valid known_hosts files if already configured.
+
+Test from Ubuntu before opening the dashboard (substitute the configured account and port):
 
 ```sh
-ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$PWD/runtime/terminal-secrets/developer_known_hosts" -i "$PWD/runtime/terminal-secrets/developer_key" developer@127.0.0.1
+ssh -F /dev/null -o BatchMode=no -o PubkeyAuthentication=no -o PreferredAuthentications=keyboard-interactive,password -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$PWD/runtime/terminal-secrets/developer_known_hosts" -p 22 developer@127.0.0.1
 ```
 
-Use the analogous customer paths/account. Exit the test sessions. The SSH remote login account must have its own authorized GitHub access (configured on the Ubuntu host, not forwarded from the gateway). Configure GitHub authentication separately for the developer who can push and the customer who should only have appropriate read access. The gateway SSH keys provide host login, not GitHub authentication.
+Repeat with the customer account and customer known_hosts file. Exit both test sessions. If your server rejects password/keyboard-interactive authentication, consult its administrator; do not disable host-key verification. If you prefer SSH keys for either role, set its `ssh_auth` to `key` and set its `ssh_key_file` to an approved dedicated key under terminal-secrets (0600/0400). Key mode remains non-interactive.
+
+### GitHub credentials are separate from Ubuntu SSH passwords
+
+GitHub account passwords and authenticator codes are for the interactive website login; GitHub Git/API authentication uses tokens or SSH keys instead. On each Ubuntu account, choose its own approved GitHub credential (developer read/write, customer read-only). For HTTPS Git, use the username and a suitably scoped personal access token when Git asks for a password, or authenticate using an approved credential manager / GitHub CLI. Do not put the token in a remote URL. For GitHub SSH use an approved key on the host account, not the gateway's host-login credential. GitHub MFA can remain enabled.
+
+For the future live pipeline, the separate trusted Jenkins integration template expects a Jenkins Secret text credential named `github-release-dispatch-token` (repository-scoped fine-grained PAT with Actions read/write and Contents read, or a suitably scoped GitHub App installation token with refresh handled by the integration). The scaffold now polls the Actions run API instead of `gh run watch`, which does not accept fine-grained PATs. Within Actions use the automatically issued `GITHUB_TOKEN` where sufficient; configure additional vendor/Jenkins secrets separately. The demo job does **not** consume GitHub credentials or dispatch the real workflow; actual API integration remains a separate step.
 
 `setup.sh` creates a random private gateway access token (mode 0600). Retrieve it locally only when entering the unlock field:
 
@@ -105,7 +139,7 @@ Use the analogous customer paths/account. Exit the test sessions. The SSH remote
 cat runtime/terminal-secrets/access_token
 ```
 
-Do not commit, paste into chat, share, or embed that secret in configuration or URLs. In the browser, enter the token into the separate terminal unlock forms. Tokens are not saved in browser storage or logged; they authorize opening the fixed SSH profile. Keep the browser machine and host trusted.
+Do not commit, paste into chat, share, or embed that secret in configuration or URLs. In the browser, enter the token into the separate terminal unlock forms, click Connect SSH, then enter your Ubuntu password at the SSH terminal prompt. Tokens are not saved in browser storage or logged; they authorize opening the fixed SSH profile. Keep the browser machine and host trusted.
 
 ## Start / rebuild
 

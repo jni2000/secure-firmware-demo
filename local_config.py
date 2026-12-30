@@ -12,8 +12,8 @@ SCHEMA = {
     "github": ("account","repository","branch","user","ssh_key_file","api_token_file","known_hosts_file"),
     "prism": ("api_base_url","client_id","client_secret_file","api_token_file"),
     "sodiacs": ("scan_api_base_url","publish_api_base_url","client_id","client_secret_file","scan_token_file","publish_token_file"),
-    "development": ("host_label","ip","ssh_port","ssh_user","ssh_key_file","known_hosts_file"),
-    "customer": ("host_label","ip","ssh_port","ssh_user","ssh_key_file","known_hosts_file"),
+    "development": ("host_label","ip","ssh_port","ssh_user","ssh_key_file","known_hosts_file","ssh_auth"),
+    "customer": ("host_label","ip","ssh_port","ssh_user","ssh_key_file","known_hosts_file","ssh_auth"),
     "terminal_gateway": ("enabled","browser_url","access_token_file"),
     "jenkins": ("enabled","api_url","browser_url","job","user","api_token_file","approver"),
     "release": ("reviewer_label","sign_scan_report"),
@@ -49,6 +49,11 @@ class Configuration:
             raise ConfigError("Config fields must match config.example.json")
         if d["mode"]!="simulation":
             raise ConfigError("Only simulation mode is supported; live vendor operations are not implemented")
+        # Existing manual-git configurations were key-only. Preserve their
+        # behavior unless the operator explicitly selects password login.
+        for role in ("development","customer"):
+            if isinstance(d[role],dict):
+                d[role].setdefault("ssh_auth","key")
         for section,fields in SCHEMA.items():
             if not isinstance(d[section],dict) or set(d[section])!=set(fields):
                 raise ConfigError(f"Unexpected or missing fields in {section}; use the example")
@@ -76,6 +81,8 @@ class Configuration:
         if terminal_url.scheme!="http" or terminal_url.hostname not in {"127.0.0.1","localhost"} or not terminal_url.port or terminal_url.path:
             raise ConfigError("Terminal gateway must be HTTP on 127.0.0.1 or localhost, with an explicit port")
         for role in ("development","customer"):
+            if d[role]["ssh_auth"] not in {"password","key"}:
+                raise ConfigError("SSH authentication must be password or key")
             if not re.fullmatch(r"[A-Za-z0-9_.-]+",d[role]["ssh_user"]) or d[role]["ssh_user"].startswith("-"):
                 raise ConfigError("Invalid SSH user")
             if not re.fullmatch(r"[A-Za-z0-9.:-]+",d[role]["ip"]) or d[role]["ip"].startswith("-"):
@@ -127,8 +134,8 @@ class Configuration:
             "github": {k:d["github"][k] for k in ("account","repository","branch","user")},
             "prism": {"api_base_url":d["prism"]["api_base_url"]},
             "sodiacs": {k:d["sodiacs"][k] for k in ("scan_api_base_url","publish_api_base_url")},
-            "development": {k:d["development"][k] for k in ("host_label","ip","ssh_port","ssh_user")},
-            "customer": {k:d["customer"][k] for k in ("host_label","ip","ssh_port","ssh_user")},
+            "development": {k:d["development"][k] for k in ("host_label","ip","ssh_port","ssh_user","ssh_auth")},
+            "customer": {k:d["customer"][k] for k in ("host_label","ip","ssh_port","ssh_user","ssh_auth")},
             "terminal_gateway": {"enabled":d["terminal_gateway"]["enabled"],"browser_url":d["terminal_gateway"]["browser_url"]},
             "jenkins": {**{k:d["jenkins"][k] for k in ("enabled","browser_url","job","user","approver")},
                         "token_ready":self.secret_present("jenkins","api_token_file")},
