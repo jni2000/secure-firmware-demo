@@ -3,6 +3,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 FIRMWARE_CONFIG=/config/config.
 WORKDIR /app
 COPY serve.py local_config.py jenkins_api.py config.example.json /app/
 COPY web/ /app/web/
+RUN chmod -R a+rX /app
 USER 10001:10001
 EXPOSE 8088
 HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \

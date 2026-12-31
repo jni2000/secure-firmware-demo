@@ -20,5 +20,6 @@ ARG LOCAL_GID=1000
 RUN set -eu; test "$LOCAL_UID" -gt 0; test "$LOCAL_GID" -gt 0; \
     if ! getent group "$LOCAL_GID" >/dev/null; then groupadd --gid "$LOCAL_GID" "firmware-gateway-$LOCAL_GID"; fi; \
     if ! getent passwd "$LOCAL_UID" >/dev/null; then useradd --uid "$LOCAL_UID" --gid "$LOCAL_GID" --no-create-home --home-dir /tmp --shell /usr/sbin/nologin "firmware-gateway-$LOCAL_UID"; fi
+RUN chmod -R a+rX /app
 USER ${LOCAL_UID}:${LOCAL_GID}
 CMD ["python","/app/gateway.py"]
