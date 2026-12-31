@@ -3,7 +3,8 @@
 
 No arbitrary host, port, user, command, private key or shell argument may be supplied
 by the web client. Terminal input is forwarded to the already-authorized remote
-SSH session. No terminal contents, unlock tokens or key contents are logged.
+SSH session. No terminal contents, unlock tokens or key contents are logged. An explicit
+local-only demo option permits one-click unlock without sending the token to the browser.
 """
 from __future__ import annotations
 import asyncio
@@ -144,6 +145,31 @@ def gateway_origin(config):
     parsed=urlsplit(config.data["terminal_gateway"]["browser_url"])
     return parsed.scheme+"://"+parsed.netloc
 
+def local_click_allowed(request):
+    """Opt-in only; validate the actual TCP peer, not a forwarded IP header.
+
+    This deliberately trusts all local clients in a single-user lab. Never
+    enable it when forwarding or reverse-proxying the gateway to other users.
+    """
+    if os.environ.get("TERMINAL_LOCAL_CLICK_UNLOCK")!="1":
+        return False
+    config=request.app[CONFIG_KEY]
+    # Avoid granting click-unlock in a dashboard frame configured for a LAN or
+    # remote browser origin. The gateway itself already binds IPv4 loopback.
+    loopback={"127.0.0.1","localhost"}
+    if urlsplit(gateway_origin(config)).hostname not in loopback:
+        return False
+    if any(urlsplit(origin).hostname not in loopback for origin in config.data["dashboard"]["allowed_origins"]):
+        return False
+    if any(name.lower()=="forwarded" or name.lower().startswith("x-forwarded-") for name in request.headers):
+        return False
+    peer=request.transport.get_extra_info("peername") if request.transport else None
+    return isinstance(peer,tuple) and bool(peer) and peer[0]=="127.0.0.1"
+
+async def unlock_options(request):
+    # Capability only: never return the private token or a derived credential.
+    return web.json_response({"local_click_unlock":local_click_allowed(request)})
+
 @web.middleware
 async def headers(request,handler):
     config=request.app[CONFIG_KEY]
@@ -184,13 +210,25 @@ async def terminal_ws(request):
             msg=await asyncio.wait_for(ws.receive(),15)
             if msg.type!=WSMsgType.TEXT: raise ValueError("Expected unlock request")
             hello=json.loads(msg.data)
-            if not isinstance(hello,dict) or set(hello)!={"token","cols","rows"} or not isinstance(hello["token"],str):
+            if not isinstance(hello,dict):
                 raise ValueError("Invalid unlock")
-            if not hmac.compare_digest(hello["token"].encode(),get_token(config).encode()):
-                AUTH_FAILURES.append(time.monotonic())
-                await ws.send_json({"status":"error","message":"Incorrect unlock token"})
-                return ws
-        except (asyncio.TimeoutError,ValueError,ConfigError,UnicodeError):
+            if set(hello)=={"token","cols","rows"} and isinstance(hello["token"],str):
+                if not hmac.compare_digest(hello["token"].encode(),get_token(config).encode()):
+                    AUTH_FAILURES.append(time.monotonic())
+                    await ws.send_json({"status":"error","message":"Incorrect unlock token"})
+                    return ws
+            elif set(hello)=={"local_unlock","cols","rows"} and hello["local_unlock"] is True:
+                if not local_click_allowed(request):
+                    AUTH_FAILURES.append(time.monotonic())
+                    await ws.send_json({"status":"error","message":"Local click unlock disabled; use the manual token"})
+                    return ws
+                # The gateway alone reads and validates the configured token file.
+                # The explicit local-only opt-in substitutes for typing the token;
+                # no token or derivative is returned to the client.
+                get_token(config)
+            else:
+                raise ValueError("Invalid unlock")
+        except (asyncio.TimeoutError,ValueError,ConfigError,UnicodeError,OSError):
             AUTH_FAILURES.append(time.monotonic())
             await ws.send_json({"status":"error","message":"Unlock failed; check the local token file"})
             return ws
@@ -243,6 +281,7 @@ def make_app(config):
     app=web.Application(middlewares=[headers],client_max_size=65536)
     app[CONFIG_KEY]=config
     app.router.add_get("/terminal/{role}",terminal_page)
+    app.router.add_get("/unlock-options",unlock_options)
     app.router.add_get("/ws/{role}",terminal_ws)
     app.router.add_static("/assets/",WEB,show_index=False,follow_symlinks=False)
     return app

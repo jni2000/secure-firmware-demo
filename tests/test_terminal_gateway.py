@@ -1,18 +1,19 @@
 """Loopback WebSocket/PTY tests with a fixed test process, not a real SSH target."""
-import asyncio,json,pathlib,sys,tempfile,unittest,subprocess
+import asyncio,json,os,pathlib,sys,tempfile,unittest,subprocess
 from unittest.mock import patch
 from aiohttp import ClientSession,WSMsgType,WSServerHandshakeError
 from aiohttp.test_utils import TestServer
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/"terminal"))
 from local_config import Configuration,ConfigError
-from gateway import make_app,ssh_command,get_token
+from gateway import make_app,ssh_command,get_token,AUTH_FAILURES,local_click_allowed
 from migrate_ssh_password import migrate
 
 TEST_TOKEN="local-test-unlock-token-not-a-real-secret"
 
 class GatewayTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        AUTH_FAILURES.clear()
         self.temp=tempfile.TemporaryDirectory(dir=ROOT/"tests")
         self.folder=pathlib.Path(self.temp.name)
         d=json.loads((ROOT/"config.example.json").read_text())
@@ -118,6 +119,93 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
                 if b"INPUT:manual test" in chunks: break
             self.assertIn(b"INPUT:manual test",chunks)
             await ws.close()
+    async def test_local_click_disabled_by_default_manual_still_works(self):
+        with patch.dict(os.environ,{"TERMINAL_LOCAL_CLICK_UNLOCK":"0"}):
+            async with self.client.get(self.server.make_url("/unlock-options")) as response:
+                self.assertEqual(await response.json(),{"local_click_unlock":False})
+            with patch("gateway.ssh_command") as spawn:
+                ws=await self.client.ws_connect(self.server.make_url("/ws/developer"),headers={"Origin":self.origin})
+                await ws.send_json({"local_unlock":True,"cols":80,"rows":24})
+                self.assertEqual((await ws.receive_json(timeout=3))["status"],"error")
+                spawn.assert_not_called()
+                await ws.close()
+            with patch("gateway.ssh_command",return_value=["/bin/sh","-c","sleep 1"]):
+                ws=await self.client.ws_connect(self.server.make_url("/ws/developer"),headers={"Origin":self.origin})
+                await ws.send_json({"token":TEST_TOKEN,"cols":80,"rows":24})
+                self.assertEqual((await ws.receive_json(timeout=3))["status"],"connecting")
+                await ws.close()
+
+    async def test_local_click_two_roles_and_no_token_exposure(self):
+        with patch.dict(os.environ,{"TERMINAL_LOCAL_CLICK_UNLOCK":"1"}):
+            async with self.client.get(self.server.make_url("/unlock-options")) as response:
+                raw=await response.text()
+                self.assertEqual(json.loads(raw),{"local_click_unlock":True})
+                self.assertNotIn(TEST_TOKEN,raw)
+                self.assertEqual(response.headers.get("Cache-Control"),"no-store")
+            with patch("gateway.ssh_command",return_value=["/bin/sh","-c","sleep 2"]) as spawn:
+                for role in ("developer","customer"):
+                    ws=await self.client.ws_connect(self.server.make_url("/ws/"+role),headers={"Origin":self.origin})
+                    await ws.send_json({"local_unlock":True,"cols":80,"rows":24})
+                    message=await ws.receive_json(timeout=3)
+                    self.assertEqual(message["status"],"connecting")
+                    self.assertNotIn(TEST_TOKEN,json.dumps(message))
+                    self.assertEqual(spawn.call_args.args[1],role)
+                    await ws.close()
+
+    async def test_local_click_rejects_cross_origin_and_forwarded_requests(self):
+        with patch.dict(os.environ,{"TERMINAL_LOCAL_CLICK_UNLOCK":"1"}):
+            for headers in ({"Origin":"http://evil.example"},
+                            {"Origin":self.origin,"Host":"bad.example"}):
+                with self.assertRaises(WSServerHandshakeError):
+                    await self.client.ws_connect(self.server.make_url("/ws/developer"),headers=headers)
+            with patch("gateway.ssh_command") as spawn:
+                ws=await self.client.ws_connect(self.server.make_url("/ws/developer"),
+                    headers={"Origin":self.origin,"X-Forwarded-For":"127.0.0.1"})
+                await ws.send_json({"local_unlock":True,"cols":80,"rows":24})
+                self.assertEqual((await ws.receive_json(timeout=3))["status"],"error")
+                spawn.assert_not_called()
+                await ws.close()
+
+    async def test_local_click_disallowed_if_dashboard_accepts_remote_origin(self):
+        self.cfg.data["dashboard"]["allowed_origins"].append("http://192.168.0.10:8088")
+        with patch.dict(os.environ,{"TERMINAL_LOCAL_CLICK_UNLOCK":"1"}):
+            async with self.client.get(self.server.make_url("/unlock-options")) as response:
+                self.assertEqual(await response.json(),{"local_click_unlock":False})
+            with patch("gateway.ssh_command") as spawn:
+                ws=await self.client.ws_connect(self.server.make_url("/ws/customer"),headers={"Origin":self.origin})
+                await ws.send_json({"local_unlock":True,"cols":80,"rows":24})
+                self.assertEqual((await ws.receive_json(timeout=3))["status"],"error")
+                spawn.assert_not_called()
+                await ws.close()
+
+    async def test_local_click_requires_private_valid_token_file(self):
+        token_file=self.folder/"terminal-secrets/access_token"
+        with patch.dict(os.environ,{"TERMINAL_LOCAL_CLICK_UNLOCK":"1"}),patch("gateway.ssh_command") as spawn:
+            for mode,body in ((0o644,TEST_TOKEN),(0o600,"bad")):
+                token_file.write_text(body)
+                token_file.chmod(mode)
+                ws=await self.client.ws_connect(self.server.make_url("/ws/developer"),headers={"Origin":self.origin})
+                await ws.send_json({"local_unlock":True,"cols":80,"rows":24})
+                self.assertEqual((await ws.receive_json(timeout=3))["status"],"error")
+                spawn.assert_not_called()
+                await ws.close()
+            token_file.unlink()
+            ws=await self.client.ws_connect(self.server.make_url("/ws/developer"),headers={"Origin":self.origin})
+            await ws.send_json({"local_unlock":True,"cols":80,"rows":24})
+            self.assertEqual((await ws.receive_json(timeout=3))["status"],"error")
+            spawn.assert_not_called()
+            await ws.close()
+
+    async def test_only_real_loopback_peer_permitted(self):
+        from unittest.mock import Mock
+        request=Mock()
+        request.app={__import__("gateway").CONFIG_KEY:self.cfg}
+        request.headers={}
+        with patch.dict(os.environ,{"TERMINAL_LOCAL_CLICK_UNLOCK":"1"}):
+            for peer,expected in [(("127.0.0.1",1234),True),(("192.168.0.5",1234),False),(None,False)]:
+                request.transport.get_extra_info.return_value=peer
+                self.assertEqual(local_click_allowed(request),expected)
+
     async def test_interactive_password_prompt_no_echo(self):
         # Test Python's no-echo PTY prompt, not authentication against a live sshd.
         password=b"test-only-password"

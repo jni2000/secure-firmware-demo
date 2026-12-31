@@ -34,6 +34,7 @@ services:
     network_mode: host
     environment:
       FIRMWARE_CONFIG: /config/config.json
+      TERMINAL_LOCAL_CLICK_UNLOCK: "${TERMINAL_LOCAL_CLICK_UNLOCK:-0}"
     volumes:
       - ./runtime/config.json:/config/config.json:ro
       - ./runtime/terminal-secrets:/config/terminal-secrets:ro
