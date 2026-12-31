@@ -134,12 +134,31 @@ def local_jenkins_url(value):
             "Listener requires the loopback Jenkins browser_url (not Docker service hostname)")
     return value.rstrip("/")
 
+DOCKER_JENKINS_URL = "http://jenkins:8080"
+
 class Jenkins:
-    def __init__(self, base, user, access_token, http=None):
-        self.base=local_jenkins_url(base)
+    def __init__(self, base, user, access_token, http=None, *, container=False):
+        if container:
+            require(isinstance(base,str) and base.rstrip("/") == DOCKER_JENKINS_URL,
+                    "Container listener requires the internal Jenkins service at http://jenkins:8080")
+            self.base=DOCKER_JENKINS_URL
+        else:
+            self.base=local_jenkins_url(base)
         self.http=http or Http(local=True)
         self.headers={"Authorization":"Basic "+base64.b64encode((user+":"+access_token).encode()).decode(),
                       "Content-Type":"application/x-www-form-urlencoded"}
+    def ensure_ready(self):
+        # A read-only check before considering new runs. A controller starting
+        # up or a missing/unbuildable job must not consume a workflow run.
+        status,_,raw=self.http.request(self.base+"/job/"+JOB+"/api/json?tree=name,buildable",
+                                       self.headers,method="GET",data=None)
+        try:
+            data=json.loads(raw)
+        except ValueError:
+            raise LiveError("Invalid Jenkins readiness response") from None
+        require(status==200 and isinstance(data,dict) and data.get("name")==JOB and
+                data.get("buildable") is True,"Jenkins live job not ready")
+
     def enqueue(self, run_id, sha):
         body=urlencode({"REPOSITORY":REPOSITORY,"BRANCH":BRANCH,"COMMIT_SHA":sha,
                         "GITHUB_RUN_ID":run_id}).encode()

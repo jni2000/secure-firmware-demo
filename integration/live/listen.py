@@ -49,11 +49,39 @@ def poll_once(github,jenkins,state,path):
         save(path,state)
         print(f"GitHub run {rid} commit {sha}: queued Jenkins item {queue}",flush=True)
 
+def state_directory(config, override=None):
+    root=config.resolve().parent
+    migrated=root/"listener-state"
+    if override is not None:
+        directory=override
+    elif migrated.exists() or migrated.is_symlink():
+        require(not (root/"live-listener.json").exists(),
+                "Both legacy and migrated state exist; reconcile before starting")
+        directory=migrated
+    else:
+        directory=root
+    require(directory.is_dir() and not directory.is_symlink(),"Listener state directory missing or unsafe")
+    return directory
+
+def poll_cycle(github,jenkins,state,path,*,check_ready=False):
+    if check_ready:
+        try:
+            jenkins.ensure_ready()
+        except LiveError as exc:
+            print(f"Jenkins not ready: {exc}; no GitHub run consumed",flush=True)
+            return False
+    poll_once(github,jenkins,state,path)
+    return True
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config",type=pathlib.Path,default=pathlib.Path("runtime/config.json"))
     parser.add_argument("--init",action="store_true",help="Start tracking future workflow runs; does not enqueue")
     parser.add_argument("--once",action="store_true")
+    parser.add_argument("--container",action="store_true",
+                        help="Use only the private Compose Jenkins service URL")
+    parser.add_argument("--state-dir",type=pathlib.Path,
+                        help="Existing persistent directory for state and lock")
     parser.add_argument("--interval",type=int,default=60)
     a=parser.parse_args()
     require(15<=a.interval<=3600,"Invalid polling interval")
@@ -61,9 +89,13 @@ def main():
     g=validate_target(config)
     j=config["jenkins"]
     require(j["enabled"] is True,"Jenkins is disabled")
-    state_path=a.config.resolve().parent/"live-listener.json"
+    require(not a.container or (a.state_dir is not None and not a.init),
+            "Container mode requires staged state; initialize on the host")
+    root=state_directory(a.config,a.state_dir)
+    state_path=root/"live-listener.json"
     os.umask(0o077)
     lock=state_path.with_suffix(".lock")
+    require(not lock.is_symlink(),"Unsafe listener lock")
     with lock.open("a") as stream:
         fcntl.flock(stream,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if a.init:
@@ -73,11 +105,15 @@ def main():
             return
         state=read_config(state_path)
         gh=GitHub(token(secret_path(a.config,g["api_token_file"])))
-        jenkins=Jenkins(j["browser_url"],j["user"],token(secret_path(a.config,j["api_token_file"],"jenkins-secrets")))
+        jenkins=Jenkins(j["api_url"] if a.container else j["browser_url"],j["user"],
+                        token(secret_path(a.config,j["api_token_file"],"jenkins-secrets")),
+                        container=a.container)
         print(f"Listening for successful {REPOSITORY} {BRANCH} push runs since {state['since']}",flush=True)
         while True:
             try:
-                poll_once(gh,jenkins,state,state_path)
+                ready=poll_cycle(gh,jenkins,state,state_path,check_ready=a.container)
+                if a.once and not ready:
+                    raise LiveError("Jenkins live job unavailable; retry when ready")
             except LiveError as exc:
                 print(f"Listener: {exc}; no build submitted for rejected event",flush=True)
                 if a.once: raise

@@ -1,8 +1,41 @@
 # Run with: docker compose -f compose.yaml -f compose.live.yaml up -d --build
-# Mount only staged live config (vendor scan key, read-only GitHub token, PRiSM credentials).
+# Jenkins and listener each receive their own private staged credentials.
+# Prepare the listener state and credentials before starting the overlay.
 services:
   jenkins:
     volumes:
       - ./integration/ci:/opt/firmware-live/ci:ro
       - ./integration/live:/opt/firmware-live/bin:ro
       - ./runtime/live-credentials:/opt/firmware-live/config:ro
+  listener:
+    build:
+      context: ./integration/live
+      dockerfile: Dockerfile.listener
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    depends_on:
+      - jenkins
+    init: true
+    command:
+      - --container
+      - --config
+      - /config/config.json
+      - --state-dir
+      - /state
+      - --interval
+      - "${LISTENER_INTERVAL_SECONDS:-60}"
+    volumes:
+      - type: bind
+        source: ./runtime/listener-credentials
+        target: /config
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./runtime/listener-state
+        target: /state
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

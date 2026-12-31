@@ -40,7 +40,8 @@ configuration remains in mode simulation for the original dashboard endpoints;
 the live job is separate. Ensure jenkins.enabled is true and
 jenkins.browser_url is the actual loopback Jenkins URL, e.g.
 http://127.0.0.1:8080. The existing jenkins.api_url may be http://jenkins:8080
-for the Docker dashboard. The listener uses browser_url on the host.
+for the Docker dashboard. The listener uses browser_url on the host and the fixed internal
+http://jenkins:8080 api_url in Compose.
 Ensure jenkins.approver is the exact Jenkins reviewer username (not GitHub user ID
 unless it is also the Jenkins account). No approval is automated.
 
@@ -73,13 +74,32 @@ The staging script copies only the required GitHub read token, SODIACS vendor
 key, and (if enabled) PKCS#12 credentials/CA certificates into the private
 runtime/live-credentials folder. No customer key, SSH key, or Jenkins API
 token is copied. The staging folder is ignored by Git through /runtime/.
-After credentials/config change, stop all live builds, stop Jenkins, delete
+After signing/vendor credentials change, stop the listener and all live builds, stop Jenkins, delete
 ONLY runtime/live-credentials, rerun --stage with desired opt-ins, then recreate
 the Jenkins container. Do not remove runtime/secrets or the Jenkins volume.
 The original config/credentials remain untouched; remove stale staged copies.
 Never grant untrusted Jenkins jobs access to the staged folder or controller.
 
-## 2. Start the Docker services with the live overlay
+## 2. Start the four Docker services with the live overlay
+
+Stop any standalone listener (Ctrl+C in its terminal) before migrating.
+Prepare the listener as the same Ubuntu user that originally ran it:
+
+    python3 integration/live/prepare_listener.py
+
+On a BRAND-NEW installation with no previous listener state, use
+`prepare_listener.py --init` instead, once before the first firmware push.
+Never use --init to migrate an initialized listener.
+
+The script takes the original process lock before atomically moving
+`runtime/live-listener.json` into `runtime/listener-state/live-listener.json`.
+It preserves all existing queued, submitting and needs-reconciliation records
+and the original start time. It stages a minimal private configuration and
+only the GitHub read token and Jenkins API token in runtime/listener-credentials.
+Neither runtime/config.json nor the full runtime/secrets directory is mounted.
+The service uses the same host UID/GID as the state/credential owner; check the
+reported UID/GID and set the existing LOCAL_UID and LOCAL_GID entries in .env
+accordingly (do not overwrite other .env settings).
 
     docker compose -f compose.yaml -f compose.live.yaml up -d --build
 
@@ -110,25 +130,43 @@ This is a demo with a trusted local Jenkins controller/executor. Do not use
 the public source repo as the Jenkinsfile SCM or execute its scripts in the
 credential-bearing job. Restrict job configuration and build/artifact access.
 
-## 4. Initialize and start the listener BEFORE pushing the workflow
+## 4. Operate the containerized listener BEFORE pushing the workflow
 
-From the demo checkout:
+The Compose `listener` service starts automatically with the live overlay.
+It runs unprivileged, with a read-only image and credential mount, a single
+writable state directory, no Docker socket and no published network port.
+It reaches GitHub outbound over HTTPS and Jenkins over the Compose network.
+It performs a read-only check that the live Jenkins job is buildable before
+polling GitHub, and waits if Jenkins is restarting or its job is unavailable.
+A failed or uncertain enqueue is still recorded for manual reconciliation
+rather than silently retried. GitHub run IDs remain deduplicated across
+container rebuilds and restarts.
 
-    python3 integration/live/listen.py --init
-    python3 integration/live/listen.py
+    docker compose -f compose.yaml -f compose.live.yaml logs -f listener
+    docker compose -f compose.yaml -f compose.live.yaml stop listener
+    docker compose -f compose.yaml -f compose.live.yaml start listener
 
-Keep the second command running in a dedicated shell initially.
-It polls every 60 seconds; use --interval 30 for a faster demo. Initialization
-sets a UTC start point and skips earlier GitHub runs. State is persisted in
-runtime/live-listener.json and protected with a process lock. A run ID is
-queued at most once (including GitHub reruns); an uncertain POST is recorded
-for manual reconciliation rather than silently retrying. Inspect Jenkins
-queue/history if you see needs-reconciliation/submitting. Do not delete the
-state to force repeats. The API query is bounded to 1000 runs since init;
-this is for a low-volume demo, not an indefinitely retained production queue.
-The listener can be restarted without repeating already-recorded runs. If
-using a long-running service, preserve its private state and restart on token
-rotation. A first 404 before installing the workflow is expected.
+To add the listener to an already-running three-service deployment:
+
+    LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) docker compose -f compose.yaml -f compose.live.yaml up -d --build --no-deps listener
+
+Set LISTENER_INTERVAL_SECONDS=30 in .env for a 30-second poll interval (allowed
+15–3600 seconds; default 60), and recreate the listener to apply the change.
+
+For token rotation or config changes, stop the listener container, update the
+original runtime/config.json or referenced token files, run
+`python3 integration/live/prepare_listener.py` again (without --init), then
+recreate only the listener to attach the new staged directory:
+
+    docker compose -f compose.yaml -f compose.live.yaml up -d --no-deps --force-recreate listener
+
+Preserve runtime/listener-state and its private permissions. Do not remove it
+or use --init to force repeats. Saved ambiguous submissions must be reconciled
+against Jenkins history/queue before manual retry. The API query remains
+bounded to 1000 runs since init; this is a low-volume demo, not a production
+queue. If using the standalone listener temporarily, stop the container first;
+the updated host CLI automatically uses the migrated state and same process
+lock. Never run an old listener script against a different copy of the state.
 
 ## 5. Add the sole workflow file to the SOFTWARE repository
 
