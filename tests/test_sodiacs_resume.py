@@ -129,7 +129,35 @@ class ResumeTests(unittest.TestCase):
         with self.assertRaises(LiveError):run_stage.find_recovery(self.sha,before="4")
         (self.archive/"scan-submission.json").write_text(json.dumps(self.submission))
         (self.archive/"scan-report.json").write_text("{}")
+        self.previous_log(b"LIVE_STAGE|SCAN_COMPLETE\nLIVE_STAGE|APPROVED\nLIVE_STAGE|SIGNING\nFinished: FAILURE\n")
         with self.assertRaisesRegex(LiveError,"Completed scan evidence"):run_stage.find_recovery(self.sha,before="4")
+
+    def previous_log(self,raw):
+        (self.builds/"3/build.xml").write_text("<flow-build><hudson.model.StringParameterValue>"
+            "<name>COMMIT_SHA</name><value>"+self.sha+"</value></hudson.model.StringParameterValue></flow-build>")
+        (self.builds/"3/log").write_bytes(raw)
+
+    def test_completed_scan_only_build_can_resume_for_first_signing(self):
+        (self.archive/"scan-report.json").write_text("{}")
+        self.previous_log(b"LIVE_STAGE|SCAN_COMPLETE\nLive stage failed: Signing not opted in; scan evidence retained\nFinished: FAILURE\n")
+        with patch.object(run_stage,"SOURCE",self.source):
+            with self.assertRaisesRegex(LiveError,"Enable live PRiSM signing"):
+                run_stage.restore_recovery(self.sha)
+            self.assertFalse((self.source/"evidence").exists())
+            self.assertTrue(run_stage.restore_recovery(self.sha,signing_enabled=True))
+        self.assertEqual({p.name for p in (self.source/"evidence").iterdir()},set(adapter.RESUME_RECEIPTS))
+
+    def test_completed_scan_recovery_refuses_ambiguous_prior_signing(self):
+        (self.archive/"scan-report.json").write_text("{}")
+        for marker in (b"LIVE_STAGE|WAITING_APPROVAL",b"LIVE_STAGE|APPROVED",b"LIVE_STAGE|SIGNING",b"PRISM_EVENT|"):
+            with self.subTest(marker=marker):
+                self.previous_log(b"LIVE_STAGE|SCAN_COMPLETE\nLive stage failed: Signing not opted in; scan evidence retained\n"+marker+b"\nFinished: FAILURE\n")
+                with self.assertRaisesRegex(LiveError,"Completed scan evidence"):
+                    run_stage.find_recovery(self.sha,before="4")
+        self.previous_log(b"LIVE_STAGE|SCAN_COMPLETE\nLive stage failed: Signing not opted in; scan evidence retained\nFinished: FAILURE\n")
+        (self.archive.parent/"signing").mkdir()
+        with self.assertRaisesRegex(LiveError,"Previous signing evidence"):
+            run_stage.find_recovery(self.sha,before="4")
 
     def test_new_commit_no_recovery_and_prior_missing_archive_blocks(self):
         (self.builds/"3/build.xml").write_text("<flow-build><hudson.model.StringParameterValue>"

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Trusted job entry point. Never execute checked-out firmware or its workflows."""
 import hashlib
+import gzip
 import os
 import pathlib
 import subprocess
@@ -91,6 +92,35 @@ def prior_commit(build,sha):
     return any(n.findtext("name")=="COMMIT_SHA" and n.findtext("value")==sha
                for n in tree.iter() if n.tag.endswith("StringParameterValue"))
 
+def stopped_before_first_signing(build,sha):
+    """Allow completed-scan recovery only for the explicit scan-only stop.
+
+    Jenkins' local build history is trusted. Unknown, missing, truncated or
+    ambiguous history never authorizes a second signing attempt.
+    """
+    require(prior_commit(build,sha),"Completed scan build metadata does not match commit")
+    signed=safe_archive_path(build,"archive/source/signing")
+    require(not signed.exists(),"Previous signing evidence exists; manual reconciliation required")
+    log=safe_archive_path(build,"log")
+    compressed=False
+    if not log.exists():
+        log=safe_archive_path(build,"log.gz")
+        compressed=True
+    require(log.is_file(),"Previous Jenkins console log unavailable")
+    limit=32*1024*1024
+    try:
+        with (gzip.open(log,"rb") if compressed else log.open("rb")) as f:
+            raw=f.read(limit+1)
+    except (OSError,EOFError):
+        raise LiveError("Previous Jenkins console log unreadable") from None
+    require(len(raw)<=limit,"Previous Jenkins console log too large")
+    require(b"LIVE_STAGE|SCAN_COMPLETE" in raw and
+            b"Live stage failed: Signing not opted in; scan evidence retained" in raw and
+            b"Finished: FAILURE" in raw and
+            not any(marker in raw for marker in (b"LIVE_STAGE|WAITING_APPROVAL",
+                b"LIVE_STAGE|APPROVED",b"LIVE_STAGE|SIGNING",b"PRISM_EVENT|")),
+            "Completed scan evidence already exists; automatic re-signing/re-upload refused")
+
 def find_recovery(sha,before=None):
     require(os.environ.get("JOB_NAME")==JOB,"Recovery requires the local live Jenkins job")
     home=os.environ.get("JENKINS_HOME")
@@ -117,8 +147,11 @@ def find_recovery(sha,before=None):
             continue
         require(package.get("repository")==REPOSITORY and package.get("branch")==BRANCH,
                 "Prior package receipt has wrong repository/branch")
-        require(not safe_archive_path(evidence,"scan-report.json").exists(),
-                "Completed scan evidence already exists; automatic re-signing/re-upload refused")
+        if safe_archive_path(evidence,"scan-report.json").exists():
+            # Recover the exact scan only when the earlier run stopped at the
+            # scan-only gate before any approval or signing stage. All reports
+            # will be downloaded and verified again; approval remains required.
+            stopped_before_first_signing(build,sha)
         receipts={name:archive_bytes(safe_archive_path(evidence,name)) for name in RECOVERY_RECEIPTS}
         submission=archive_json(safe_archive_path(evidence,"scan-submission.json"))
         package_id,scan_id=package.get("id"),submission.get("id")
@@ -135,12 +168,16 @@ def recovery_status(sha):
     number,package_id,scan_id,_=result
     print(f"Recovery available: Jenkins build #{number}, package={package_id}, scan={scan_id}")
 
-def restore_recovery(sha):
+def restore_recovery(sha,*,signing_enabled=False):
     before=os.environ.get("BUILD_NUMBER","")
     result=find_recovery(sha,before=before)
     if result is None:
         return False
     number,package_id,scan_id,receipts=result
+    prior=pathlib.Path(os.environ["JENKINS_HOME"])/"jobs"/JOB/"builds"/str(number)
+    if safe_archive_path(prior,"archive/source/evidence/scan-report.json").exists():
+        require(signing_enabled is True,"Enable live PRiSM signing before recovering the completed scan")
+        print(f"Previous build #{number} stopped before approval/signing; retrieving existing completed scan for fresh review.",flush=True)
     evidence=SOURCE/"evidence"
     evidence.mkdir(mode=0o700,exist_ok=False)
     for name,raw in receipts.items():
@@ -166,7 +203,7 @@ def adapter(action,cfg,sha):
         approved=os.environ.get("APPROVED_SCAN_REPORT_SHA256","")
         require(re.fullmatch(r"[0-9a-f]{64}",approved),"Missing approved scan digest")
         env.update(REVIEWER=reviewer,SCAN_REPORT_SHA256=approved)
-    if action=="scan" and restore_recovery(sha):
+    if action=="scan" and restore_recovery(sha,signing_enabled=cfg["live"]["signing"]):
         action="resume_scan"
     # The Python script is mounted from the trusted demo, never the pushed repo.
     subprocess.run(["/usr/bin/python3","-E","-s",str(CI/"vendor_adapter.py"),action],

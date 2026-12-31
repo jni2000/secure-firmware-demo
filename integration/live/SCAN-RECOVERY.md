@@ -36,7 +36,12 @@ contract.
 Use only the default local artifact store in the controller's Jenkins home.
 Recovery intentionally refuses to proceed if the receipts are missing for an
 earlier invocation of the same commit, inconsistent, or if completed scan
-evidence already exists. An earlier build that failed before a scan was
+evidence already exists with an ambiguous approval/signing history. The one
+exception is a completed scan whose earlier Jenkins console proves it stopped
+at `Signing not opted in; scan evidence retained`, before approval or PRiSM
+signing, and has no signing artifacts. Explicitly enable signing before retrying
+that build; recovery retrieves the same scan again with GET requests and
+requires fresh human approval. An earlier build that failed before a scan was
 created may also need manual reconciliation before retrying. Do not delete
 builds or receipts to bypass this guard. A genuinely new commit with no prior
 matching receipts follows the normal upload path.
