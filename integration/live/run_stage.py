@@ -5,6 +5,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from common import *
 
 BASE=pathlib.Path(__file__).resolve().parent
@@ -54,6 +55,100 @@ def branch_head(sha):
     actual=git("ls-remote","--heads",URL,"refs/heads/"+BRANCH,output=True).strip()
     require(actual==expected,"Branch moved after scan; refuse signing of superseded revision")
 
+RECOVERY_RECEIPTS=("package.json","upload-file.json","scan-submission.json")
+MAX_RECEIPT=4*1024*1024
+
+def safe_archive_path(root, relative):
+    path=root
+    for component in pathlib.PurePosixPath(relative).parts:
+        path=path/component
+        require(not path.is_symlink(),"Recovery archive contains a symlink")
+    return path
+
+def archive_bytes(path):
+    require(path.is_file() and not path.is_symlink() and
+            0 < path.stat().st_size <= MAX_RECEIPT,"Missing or invalid recovery receipt")
+    return path.read_bytes()
+
+def archive_json(path):
+    try:
+        data=json.loads(archive_bytes(path))
+    except (ValueError, OSError):
+        raise LiveError("Unreadable recovery receipt") from None
+    require(isinstance(data,dict),"Invalid recovery receipt")
+    return data
+
+def prior_commit(build,sha):
+    # Default local Jenkins storage: identify an earlier invocation even when
+    # artifact archiving failed. Never silently create a duplicate package.
+    xml=safe_archive_path(build,"build.xml")
+    require(xml.is_file() and xml.stat().st_size<=MAX_RECEIPT,
+            "Prior Jenkins build metadata unavailable")
+    try:
+        tree=ET.fromstring(xml.read_bytes())
+    except (ET.ParseError,OSError):
+        raise LiveError("Cannot read prior Jenkins build metadata") from None
+    return any(n.findtext("name")=="COMMIT_SHA" and n.findtext("value")==sha
+               for n in tree.iter() if n.tag.endswith("StringParameterValue"))
+
+def find_recovery(sha,before=None):
+    require(os.environ.get("JOB_NAME")==JOB,"Recovery requires the local live Jenkins job")
+    home=os.environ.get("JENKINS_HOME")
+    require(home and pathlib.Path(home).is_absolute(),"Jenkins home is unavailable")
+    builds=safe_archive_path(pathlib.Path(home),"jobs/"+JOB+"/builds")
+    require(builds.is_dir(),"Local Jenkins build archive is unavailable")
+    if before is not None:
+        require(re.fullmatch(r"[1-9][0-9]*",before),"Invalid Jenkins build number")
+    numbers=sorted((int(p.name) for p in builds.iterdir()
+                    if re.fullmatch(r"[1-9][0-9]*",p.name) and
+                    (before is None or int(p.name)<int(before))),reverse=True)
+    for number in numbers:
+        build=safe_archive_path(builds,str(number))
+        require(build.is_dir(),"Prior Jenkins build directory unavailable")
+        evidence=safe_archive_path(build,"archive/source/evidence")
+        package_path=safe_archive_path(evidence,"package.json")
+        if not package_path.exists():
+            if prior_commit(build,sha):
+                raise LiveError("Earlier build for this commit has no package receipt; reconcile it before retrying")
+            continue
+        package=archive_json(package_path)
+        if package.get("commit")!=sha:
+            require(not prior_commit(build,sha),"Prior package receipt does not match build commit")
+            continue
+        require(package.get("repository")==REPOSITORY and package.get("branch")==BRANCH,
+                "Prior package receipt has wrong repository/branch")
+        require(not safe_archive_path(evidence,"scan-report.json").exists(),
+                "Completed scan evidence already exists; automatic re-signing/re-upload refused")
+        receipts={name:archive_bytes(safe_archive_path(evidence,name)) for name in RECOVERY_RECEIPTS}
+        submission=archive_json(safe_archive_path(evidence,"scan-submission.json"))
+        package_id,scan_id=package.get("id"),submission.get("id")
+        require(all(isinstance(x,str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}",x)
+                    for x in (package_id,scan_id)) and
+                submission.get("softwarePackageId")==package_id,
+                "Prior scan receipt has invalid identity")
+        return number,package_id,scan_id,receipts
+    return None
+
+def recovery_status(sha):
+    result=find_recovery(sha)
+    require(result is not None,"No matching archived recovery receipts; do not retry this failed scan yet")
+    number,package_id,scan_id,_=result
+    print(f"Recovery available: Jenkins build #{number}, package={package_id}, scan={scan_id}")
+
+def restore_recovery(sha):
+    before=os.environ.get("BUILD_NUMBER","")
+    result=find_recovery(sha,before=before)
+    if result is None:
+        return False
+    number,package_id,scan_id,receipts=result
+    evidence=SOURCE/"evidence"
+    evidence.mkdir(mode=0o700,exist_ok=False)
+    for name,raw in receipts.items():
+        with (evidence/name).open("xb") as stream:
+            stream.write(raw)
+    print(f"Resuming existing SODIACS scan: package={package_id}, scan={scan_id} (Jenkins build #{number}); no upload or new scan.",flush=True)
+    return True
+
 def adapter(action,cfg,sha):
     verify_checkout(sha)
     env={**GIT_ENV,"REPOSITORY":REPOSITORY,"BRANCH":BRANCH,"COMMIT":sha,
@@ -71,6 +166,8 @@ def adapter(action,cfg,sha):
         approved=os.environ.get("APPROVED_SCAN_REPORT_SHA256","")
         require(re.fullmatch(r"[0-9a-f]{64}",approved),"Missing approved scan digest")
         env.update(REVIEWER=reviewer,SCAN_REPORT_SHA256=approved)
+    if action=="scan" and restore_recovery(sha):
+        action="resume_scan"
     # The Python script is mounted from the trusted demo, never the pushed repo.
     subprocess.run(["/usr/bin/python3","-E","-s",str(CI/"vendor_adapter.py"),action],
                    cwd=SOURCE,env=env,check=True)
@@ -89,9 +186,14 @@ def report_digest(cfg,sha):
     print(hashlib.sha256(raw).hexdigest())
 
 def main():
-    require(len(sys.argv)==2,"Expected preflight, checkout, scan, review-digest, approver or sign")
-    cfg,sha=context()
+    require(len(sys.argv)==2,"Expected preflight, checkout, scan, review-digest, approver, sign or recovery-status")
     action=sys.argv[1]
+    if action=="recovery-status":
+        sha=os.environ.get("COMMIT_SHA","")
+        require(SHA.fullmatch(sha),"Invalid commit SHA")
+        recovery_status(sha)
+        return
+    cfg,sha=context()
     if action=="preflight":
         require(cfg["live"]["upload"] is True,"Source upload not enabled")
         print("Validated successful push run and exact commit.")

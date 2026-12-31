@@ -22,7 +22,7 @@ MAX_REPORT = 512 * 1024 * 1024
 BLOCK = 1024 * 1024
 SHA256 = re.compile(r"[0-9a-fA-F]{64}")
 TENANT = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.sodiacs(?:-staging)?\.com")
-STATES = {"Pending", "Preparing", "InProgress", "Finalizing", "Completed", "Canceled", "Failed"}
+STATES = {"Submitted", "Pending", "Preparing", "InProgress", "Finalizing", "Completed", "Canceled", "Failed"}
 
 class APIError(RuntimeError):
     def __init__(self, message, status=None):
@@ -338,7 +338,11 @@ class Sodiacs:
             require(isinstance(detail, dict) and detail.get("id") == scan_id
                     and detail.get("softwarePackageId") == package_id, "Scan identity mismatch")
             state = detail.get("status")
-            require(state in STATES, "Unknown scan status")
+            if not isinstance(state, str) or state not in STATES:
+                # Report a short enum-like value only, not arbitrary response data.
+                label = repr(state) if isinstance(state, str) and re.fullmatch(
+                    r"[A-Za-z][A-Za-z0-9 _-]{0,39}", state) else "<missing or invalid>"
+                raise APIError("Unknown scan status: " + label)
             self.trace({"event": "scan-status", "scanId": scan_id, "status": state})
             if state == "Completed":
                 return detail

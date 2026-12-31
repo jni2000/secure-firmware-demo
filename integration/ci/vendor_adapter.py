@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from sodiacs_client import APIError, Sodiacs, digest_file, digest_value, sodiacs_connection, require
+from sodiacs_client import APIError, Sodiacs, digest_file, digest_value, sodiacs_connection, require, segment
 from prism_client import Prism, config_path, load_prism_settings
 
 def env(name):
@@ -36,13 +36,20 @@ def dump(path, data):
         json.dump(data, stream, indent=2)
         stream.write("\n")
 
+def scan_timeout():
+    try:
+        seconds = int(os.environ.get("SODIACS_SCAN_TIMEOUT", "1200"))
+    except ValueError:
+        raise APIError("Invalid scan timeout") from None
+    require(1 <= seconds <= 1500, "Invalid scan timeout")
+    return seconds
+
 def scan():
     b = binding()
     base, key = sodiacs_connection("scan")
     # Explicit opt-in: do not transfer source merely because a key was configured.
     require(env("SODIACS_ENABLE_UPLOAD") == "yes", "Source upload requires explicit SODIACS_ENABLE_UPLOAD=yes")
-    seconds = int(os.environ.get("SODIACS_SCAN_TIMEOUT", "1200"))
-    require(1 <= seconds <= 1500, "Invalid scan timeout")
+    seconds = scan_timeout()
     fmt = os.environ.get("SODIACS_SOURCE_FORMAT", "zip")
     require(fmt == "zip", "Only ZIP source snapshots are currently supported")
     client = Sodiacs(base, key, trace=trace)
@@ -64,38 +71,92 @@ def scan():
         scan_request = client.start_scan(package_id, "ExtendedSoftwareScan", vulnerability=True, sbom=True, security=False)
         scan_id = scan_request["id"]
         dump(evidence / "scan-submission.json", scan_request)
-        detail = client.wait_scan(package_id, scan_id, seconds=seconds)
-        require(detail.get("scanType") == "ExtendedSoftwareScan" and
-                detail.get("vulnerabilityScanEnabled") is True and detail.get("sbomScanEnabled") is True,
-                "Unexpected scan type/options")
-        files = detail.get("files")
-        require(isinstance(files, list) and len(files) == 1, "Scan file snapshot must contain exactly the uploaded archive")
-        scanned = files[0]
-        require(isinstance(scanned, dict) and scanned.get("fileName") == archive.name
-                and scanned.get("fileSizeBytes") == size and digest_value(scanned.get("checksum")) == checksum,
-                "Scan snapshot does not match exact uploaded commit archive")
-        dump(evidence / "scan-detail.json", detail)
-        summary = client.scan_summary(package_id, scan_id)
-        require(summary.get("scanType") == "ExtendedSoftwareScan", "Unexpected scan summary type")
-        counts = summary.get("vulnerabilityCounts")
-        require(isinstance(counts, dict) and all(type(counts.get(k)) is int and counts[k] >= 0
-                for k in ("critical", "high", "medium", "low", "unknown", "total")), "Missing/invalid vulnerability counts")
-        dump(evidence / "scan-summary.json", summary)
-        artifacts = []
-        for artifact, format in (("vulns", "json"), ("vulns", "pdf"), ("sbom", "json"), ("vex", "json")):
-            target = evidence / f"{artifact}.{format}"
-            meta = client.download_scan(package_id, scan_id, artifact, format, target)
-            artifacts.append(meta)
-        receipts = []
-        for name in ("package.json","upload-file.json","scan-submission.json","scan-detail.json","scan-summary.json"):
-            digest, length = digest_file(evidence / name)
-            receipts.append({"fileName":name,"checksum":digest,"fileSizeBytes":length})
-        # This is a local evidence index (not a vendor-signed report). Keep raw documents alongside it.
-        dump(evidence / "scan-report.json", {**b, "status": "COMPLETED", "counts": counts,
-                 "softwarePackageId": package_id, "scanId": scan_id,
-                 "source": {"fileName": archive.name, "sha256": digest_value(scanned["checksum"]), "sizeBytes": size, "fileId": uploaded["id"]},
-                 "receipts": receipts, "artifacts": artifacts})
+        collect_scan(client, b, evidence, package_id, scan_id, checksum, size,
+                     uploaded, archive.name, seconds)
+
+def collect_scan(client, b, evidence, package_id, scan_id, checksum, size,
+                 uploaded, archive_name, seconds):
+    detail = client.wait_scan(package_id, scan_id, seconds=seconds)
+    require(detail.get("scanType") == "ExtendedSoftwareScan" and
+            detail.get("vulnerabilityScanEnabled") is True and detail.get("sbomScanEnabled") is True,
+            "Unexpected scan type/options")
+    files = detail.get("files")
+    require(isinstance(files, list) and len(files) == 1, "Scan file snapshot must contain exactly the uploaded archive")
+    scanned = files[0]
+    require(isinstance(scanned, dict) and scanned.get("fileName") == archive_name
+            and scanned.get("fileSizeBytes") == size and digest_value(scanned.get("checksum")) == checksum,
+            "Scan snapshot does not match exact uploaded commit archive")
+    dump(evidence / "scan-detail.json", detail)
+    summary = client.scan_summary(package_id, scan_id)
+    require(summary.get("scanType") == "ExtendedSoftwareScan", "Unexpected scan summary type")
+    counts = summary.get("vulnerabilityCounts")
+    require(isinstance(counts, dict) and all(type(counts.get(k)) is int and counts[k] >= 0
+            for k in ("critical", "high", "medium", "low", "unknown", "total")), "Missing/invalid vulnerability counts")
+    dump(evidence / "scan-summary.json", summary)
+    artifacts = []
+    for artifact, format in (("vulns", "json"), ("vulns", "pdf"), ("sbom", "json"), ("vex", "json")):
+        target = evidence / f"{artifact}.{format}"
+        meta = client.download_scan(package_id, scan_id, artifact, format, target)
+        artifacts.append(meta)
+    receipts = []
+    for name in ("package.json","upload-file.json","scan-submission.json","scan-detail.json","scan-summary.json"):
+        digest, length = digest_file(evidence / name)
+        receipts.append({"fileName":name,"checksum":digest,"fileSizeBytes":length})
+    # This is a local evidence index (not a vendor-signed report). Keep raw documents alongside it.
+    dump(evidence / "scan-report.json", {**b, "status": "COMPLETED", "counts": counts,
+             "softwarePackageId": package_id, "scanId": scan_id,
+             "source": {"fileName": archive_name, "sha256": digest_value(scanned["checksum"]), "sizeBytes": size, "fileId": uploaded["id"]},
+             "receipts": receipts, "artifacts": artifacts})
     trace({"event": "scan-evidence-ready", "packageId": package_id, "scanId": scan_id})
+
+# Only the original three receipts are reused. All completed-scan evidence is
+# retrieved afresh and must pass exactly the same checks as a new scan.
+RESUME_RECEIPTS = ("package.json", "upload-file.json", "scan-submission.json")
+
+def resume_scan():
+    b = binding()
+    seconds = scan_timeout()
+    evidence = pathlib.Path("evidence")
+    require(evidence.is_dir() and not evidence.is_symlink() and
+            {p.name for p in evidence.iterdir()} == set(RESUME_RECEIPTS),
+            "Resume requires exactly the three original upload/scan receipts")
+    def receipt(name):
+        p = read_evidence(name)
+        require(p.stat().st_size <= 4 * 1024 * 1024, "Recovery receipt too large")
+        try:
+            data = json.loads(p.read_text())
+        except (OSError, ValueError):
+            raise APIError("Cannot read recovery receipt") from None
+        require(isinstance(data, dict), "Invalid recovery receipt")
+        return data
+    package, uploaded, submission = (receipt(name) for name in RESUME_RECEIPTS)
+    require(all(package.get(k) == v for k, v in b.items()), "Recovery commit binding mismatch")
+    package_id, scan_id = package.get("id"), submission.get("id")
+    segment(package_id)
+    segment(scan_id)
+    require(submission.get("softwarePackageId") == package_id and
+            submission.get("scanType") == "ExtendedSoftwareScan" and
+            submission.get("vulnerabilityScanEnabled") is True and
+            submission.get("sbomScanEnabled") is True and
+            submission.get("securityScanEnabled") is False,
+            "Recovery scan identity/options mismatch")
+    checksum = digest_value(package.get("sourceChecksum"))
+    size = package.get("sourceSizeBytes")
+    require(type(size) is int and size > 0, "Invalid original source size")
+    archive_name = "source-" + b["commit"] + ".zip"
+    Sodiacs.check_file(uploaded, archive_name, size, checksum)
+    # Verify that the receipt actually describes the ZIP for this exact Git
+    # revision. This ZIP is temporary and is never sent over the network.
+    with tempfile.TemporaryDirectory(prefix="sodiacs-recovery-") as temp:
+        archive = pathlib.Path(temp) / archive_name
+        subprocess.run(["git", "archive", "--format=zip", "-o", str(archive), b["commit"]], check=True)
+        require(digest_file(archive) == (checksum, size),
+                "Recreated source ZIP differs from original upload; recovery refused")
+    base, key = sodiacs_connection("scan")
+    client = Sodiacs(base, key, trace=trace)
+    trace({"event": "scan-resumed", "packageId": package_id, "scanId": scan_id})
+    collect_scan(client, b, evidence, package_id, scan_id, checksum, size,
+                 uploaded, archive_name, seconds)
 
 REPORT_FILES = {"vulns.json","vulns.pdf","sbom.json","vex.json"}
 RECEIPT_FILES = {"package.json","upload-file.json","scan-submission.json","scan-detail.json","scan-summary.json"}
@@ -200,8 +261,8 @@ def release():
     raise NotImplementedError("publication blocked: signature verification and SODIACS product-version write contracts required")
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or sys.argv[1] not in ("scan", "sign", "release"):
-        raise SystemExit("Usage: vendor_adapter.py scan|sign|release")
+    if len(sys.argv) != 2 or sys.argv[1] not in ("scan", "resume_scan", "sign", "release"):
+        raise SystemExit("Usage: vendor_adapter.py scan|resume_scan|sign|release")
     try:
         globals()[sys.argv[1]]()
     except (APIError, NotImplementedError) as exc:

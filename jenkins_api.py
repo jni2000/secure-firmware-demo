@@ -90,7 +90,7 @@ class JenkinsBridge:
             status=event.get("status")
             if method in {"GET","POST","PUT","DELETE","PATCH","HEAD"} and isinstance(route,str) and re.fullmatch(r"/[A-Za-z0-9_./%-]{1,300}",route) and (type(status) is int or status=="transport-error"):
                 events.append({"api":match.group(1),"method":method,"path":route,"status":status})
-            elif event.get("event")=="scan-status" and status in {"Pending","Queued","Created","InProgress","Running","Completed","Failed","Cancelled","Canceled","Processing","Submitted"}:
+            elif event.get("event")=="scan-status" and status in {"Pending","Queued","Created","InProgress","Running","Completed","Failed","Cancelled","Canceled","Processing","Submitted","Preparing","Finalizing"}:
                 events.append({"api":"SODIACS","method":"POLL","path":"Scan status","status":status})
         names={"scan-report.json","vulns.json","vulns.pdf","sbom.json","vex.json","scan-detail.json","scan-summary.json","upload-file.json"}
         artifacts=[]
