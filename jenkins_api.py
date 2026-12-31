@@ -87,10 +87,20 @@ class JenkinsBridge:
         # Never send arbitrary console text, command arguments, auth data or URLs.
         resource=r"[A-Za-z0-9_.%-]{1,128}"
         scan_route=r"/SoftwarePackages(?:/"+resource+r"(?:/uploads(?:/"+resource+r"(?:/parts/[0-9]+|/complete)?)?|/scans(?:/"+resource+r"(?:/summary|/download)?)?)?)?"
+        # Jenkins Timestamper's plain consoleText API can prefix each line
+        # with a bracketed ISO-8601 timestamp (e.g. [2026-12-31T22:12:14.647Z]).
+        # Also accept older HH:MM:SS prefixes. Never strip arbitrary text:
+        # a commit message containing a fake marker is not a stage event.
+        timestamp=re.compile(
+            r"^(?:\[(?P<iso>\d{4}-\d{2}-\d{2}T"
+            r"(?P<iso_clock>\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})))\]"
+            r"|(?P<clock>\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?))\s+"
+        )
         for line in raw.decode("utf-8",errors="replace").splitlines():
             line=line.strip()
-            stamp=re.match(r"^(\d{2}:\d{2}:\d{2})\s",line)
-            prefix=(stamp.group(1)+"  ") if stamp else ""
+            stamp=timestamp.match(line)
+            event_time=(stamp.group("iso_clock") or stamp.group("clock")) if stamp else None
+            prefix=(("["+stamp.group("iso")+"]") if stamp.group("iso") else event_time)+"  " if stamp else ""
             body=line[stamp.end():].strip() if stamp else line
             match=re.fullmatch(r"LIVE_STAGE\|([A-Z_]+)",body)
             if match and match.group(1) in stages:
@@ -134,7 +144,7 @@ class JenkinsBridge:
             if entry is not None:
                 duration=event.get("durationMs")
                 if type(duration) is int and 0<=duration<=3_600_000: entry["duration_ms"]=duration
-                if stamp: entry["time"]=stamp.group(1)
+                if event_time: entry["time"]=event_time
                 events.append(entry)
                 console.append(prefix+"["+api+"] "+entry["method"]+" "+entry["path"]+" → "+str(entry["status"]))
         names={"scan-report.json","vulns.json","vulns.pdf","sbom.json","vex.json","scan-detail.json","scan-summary.json","upload-file.json"}
@@ -150,10 +160,17 @@ class JenkinsBridge:
         result=data.get("result")
         if result is not None and (not isinstance(result,str) or result not in {"SUCCESS","FAILURE","ABORTED","UNSTABLE","NOT_BUILT"}): result=None
         if result is not None: console.append("[Jenkins] Finished: "+result)
+        # Keep the entire normal demo (including upload events) visible;
+        # longer runs stay bounded and the full console is linked in the UI.
+        console_limit=550
+        event_limit=500
+        visible_console=console[-console_limit:]
+        if len(console)>console_limit:
+            visible_console=["[Jenkins] Showing latest "+str(console_limit)+" of "+str(len(console))+" sanitized lines"]+visible_console
         return {"build":number,"building":data.get("building") is True,"result":result,"stage":stage,
                 "stage_history":history,"stop_reason":stop_reason,
                 "commit":sha,"github_run_id":rid,"build_url":url,"artifacts":artifacts,
-                "events":events[-80:],"event_count":len(events),"console":"\n".join(console[-140:]),
+                "events":events[-event_limit:],"event_count":len(events),"console":"\n".join(visible_console),
                 # Real publication has not been implemented. Never infer a
                 # customer release from scan, signing, a synthetic marker or SUCCESS.
                 "publication_status":"blocked" if stage=="PUBLICATION_BLOCKED" else "not_published",

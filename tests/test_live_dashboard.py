@@ -100,6 +100,47 @@ DASHBOARD_NOTICE|APPROVED_DEMO_RELEASE|fake
         self.assertNotIn("PRIVATE_TOKEN",json.dumps(r))
         self.assertNotIn("private/p12",json.dumps(r))
 
+    def test_real_jenkins_bracketed_iso_timestamps_and_complete_api_history(self):
+        config=Mock()
+        config.data={"jenkins":{"api_url":"http://jenkins:8080","browser_url":"http://127.0.0.1:8080"}}
+        bridge=JenkinsBridge(config)
+        data={"number":5,"building":False,"result":"FAILURE","actions":[{"parameters":[
+              {"name":"COMMIT_SHA","value":"e0e9be15a9b032d98f97ce119a362e15686ed781"},
+              {"name":"GITHUB_RUN_ID","value":"53046461376"}]}],
+              "artifacts":[{"relativePath":"source/evidence/vulns.pdf"}]}
+        lines=[
+            "[2026-12-31T22:12:14.647Z] LIVE_STAGE|VALIDATING_PUSH",
+            "[2026-12-31T22:12:15.280Z] LIVE_STAGE|PUSH_VALIDATED",
+            "[2026-12-31T22:12:15.498Z] LIVE_STAGE|CHECKOUT",
+            "[2026-12-31T22:12:16.660Z] LIVE_STAGE|CHECKOUT_COMPLETE",
+            "[2026-12-31T22:12:16.866Z] LIVE_STAGE|SCANNING",
+            '[2026-12-31T22:12:17.711Z] SODIACS_EVENT|{"method":"POST","path":"/SoftwarePackages","status":201,"durationMs":711}',
+        ]
+        lines += ['[2026-12-31T22:13:00.123Z] SODIACS_EVENT|{"method":"GET","path":"/SoftwarePackages/884346/scans/417738","status":200}']*115
+        lines += [
+            '[2026-12-31T22:16:48.001Z] SODIACS_EVENT|{"event":"scan-status","status":"Completed"}',
+            "[2026-12-31T22:16:48.542Z] LIVE_STAGE|SCAN_COMPLETE",
+            "[2026-12-31T22:16:49.000Z] Live stage failed: Signing not opted in; scan evidence retained",
+            "[2026-12-31T22:16:49.100Z] HEAD is now at aaaaaaa commit message LIVE_STAGE|APPROVED",
+            '[2026-12-31T22:16:49.200Z] SODIACS_EVENT|{"method":"GET","path":"/secret/PRIVATE_TOKEN","status":200}',
+        ]
+        raw="\n".join(lines).encode()
+        with patch.object(bridge,"_json",return_value=data),patch.object(bridge,"_request",return_value=(200,{},raw)):
+            r=bridge.live_status()
+        self.assertEqual(r["build"],5)
+        self.assertEqual(r["stage"],"SCAN_COMPLETE")
+        self.assertEqual(r["stage_history"],["VALIDATING_PUSH","PUSH_VALIDATED","CHECKOUT","CHECKOUT_COMPLETE","SCANNING","SCAN_COMPLETE"])
+        self.assertEqual(r["event_count"],117)
+        self.assertEqual(len(r["events"]),117)
+        self.assertEqual(r["events"][0]["method"],"POST")
+        self.assertEqual(r["events"][0]["time"],"22:12:17.711Z")
+        self.assertEqual(r["events"][-1]["status"],"Completed")
+        self.assertEqual(r["stop_reason"],"Scan-only mode — signing not enabled")
+        self.assertIn("[2026-12-31T22:12:14.647Z]  [Jenkins] Validating GitHub push",r["console"])
+        self.assertIn("[SODIACS] POST /SoftwarePackages → 201",r["console"])
+        self.assertNotIn("PRIVATE_TOKEN",json.dumps(r))
+        self.assertFalse(r["notification_ready"])
+
     def test_both_configured_job_names_are_allowed_but_not_arbitrary(self):
         d=json.loads((ROOT/"config.example.json").read_text())
         path=self.root/"config.json"

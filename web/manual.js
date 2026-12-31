@@ -182,7 +182,7 @@
    if(follow)el.scrollTop=el.scrollHeight;
  }
  function showLiveApi(events=[],count=0){
-   $("liveApiCount").textContent=count+" events";
+   $("liveApiCount").textContent=count>events.length?events.length+" of "+count+" events":count+" events";
    if(!events.length){$("liveApiLog").textContent="No real vendor calls yet.";return}
    $("liveApiLog").replaceChildren(...events.map(e=>{
      const row=document.createElement("div");row.className="live-api-row";
