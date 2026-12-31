@@ -2,6 +2,16 @@
 # Jenkins and listener each receive their own private staged credentials.
 # Prepare the listener state and credentials before starting the overlay.
 services:
+  dashboard:
+    environment:
+      FIRMWARE_LISTENER_STATUS: /listener-status/status.json
+    volumes:
+      - type: bind
+        source: ./runtime/listener-status
+        target: /listener-status
+        read_only: true
+        bind:
+          create_host_path: false
   jenkins:
     volumes:
       - ./integration/ci:/opt/firmware-live/ci:ro
@@ -21,6 +31,8 @@ services:
       - /config/config.json
       - --state-dir
       - /state
+      - --status-dir
+      - /status
       - --interval
       - "${LISTENER_INTERVAL_SECONDS:-60}"
     volumes:
@@ -33,6 +45,11 @@ services:
       - type: bind
         source: ./runtime/listener-state
         target: /state
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./runtime/listener-status
+        target: /status
         bind:
           create_host_path: false
     restart: unless-stopped

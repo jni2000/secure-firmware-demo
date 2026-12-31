@@ -10,6 +10,9 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import os
+import re
+import time
 import ssl
 import sys
 from http import HTTPStatus
@@ -18,10 +21,62 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 WEB = Path(__file__).resolve().parent / "web"
-VERSION = "2.1.0-manual-git"
+VERSION = "2.2.0-live-dashboard"
 from local_config import Configuration, ConfigError
 from jenkins_api import JenkinsBridge, BridgeError
 from urllib.parse import parse_qs
+
+def listener_status(path=None, now=None):
+    """Read a bounded, allowlisted snapshot, never the listener credential/state files."""
+    path=Path(path or os.environ.get("FIRMWARE_LISTENER_STATUS",
+                  str(WEB.parent/"runtime/listener-status/status.json")))
+    unavailable={"phase":"unavailable","github":"unknown","jenkins":"unknown","events":[],
+                 "interval_seconds":None,"updated_at":None,"last_poll_at":None,
+                 "recorded_runs":None,"skipped_runs":None}
+    try:
+        if not path.is_file() or path.is_symlink() or path.stat().st_size>65536:
+            return unavailable
+        with path.open("rb") as f: raw=f.read(65537)
+        if len(raw)>65536: return unavailable
+        data=json.loads(raw)
+        if not isinstance(data,dict) or data.get("version")!=1: return unavailable
+    except (OSError,ValueError): return unavailable
+    def choice(value,options,default):
+        return value if isinstance(value,str) and value in options else default
+    def integer(value,lo=0,hi=2**63-1):
+        return value if type(value) is int and lo<=value<=hi else None
+    current=int(time.time()) if now is None else now
+    result=dict(unavailable)
+    result["interval_seconds"]=integer(data.get("interval_seconds"),15,3600)
+    result["updated_at"]=integer(data.get("updated_at"),1,current+15)
+    result["last_poll_at"]=integer(data.get("last_poll_at"),1,current+15)
+    result["recorded_runs"]=integer(data.get("recorded_runs"))
+    result["skipped_runs"]=integer(data.get("skipped_runs"))
+    result["phase"]=choice(data.get("phase"),{"starting","checking_jenkins","polling","submitting","listening","waiting_jenkins","error","stopped"},"unavailable")
+    for name in ("github","jenkins"):
+        result[name]=choice(data.get(name),{"unknown","checking","ready","unavailable"},"unknown")
+    events=data.get("events")
+    if isinstance(events,list):
+        for event in events[-40:]:
+            if not isinstance(event,dict): continue
+            kind=choice(event.get("kind"),{"started","jenkins_ready","jenkins_unavailable","run_detected","queued","needs_reconciliation","poll_error","stopped"},None)
+            stamp=integer(event.get("at"),1,current+15)
+            if not kind or stamp is None: continue
+            item={"kind":kind,"at":stamp}
+            for field,pattern in (("run_id",r"[1-9][0-9]{0,18}"),("sha",r"[0-9a-f]{40}")):
+                value=event.get(field)
+                if isinstance(value,str) and re.fullmatch(pattern,value): item[field]=value
+            for field,lo,hi in (("queue",1,2**63-1),("http_status",100,599)):
+                value=integer(event.get(field),lo,hi)
+                if value is not None: item[field]=value
+            result["events"].append(item)
+    age=current-(result["updated_at"] or 0)
+    if result["phase"] in {"stopped","unavailable"}:
+        result["github"]=result["jenkins"]="unknown"
+    elif result["interval_seconds"] is None or result["updated_at"] is None or age>max(90,3*result["interval_seconds"]+30):
+        result["phase"]="stale"
+        result["github"]=result["jenkins"]="unknown"
+    return result
 
 class DemoHandler(SimpleHTTPRequestHandler):
     server_version = "FirmwareDemo/" + VERSION
@@ -91,6 +146,8 @@ class DemoHandler(SimpleHTTPRequestHandler):
         elif p.path == "/api/jenkins/check":
             try: self._json(self.server.bridge.check())
             except Exception as exc: self._error(exc)
+        elif p.path == "/api/listener/status":
+            self._json(listener_status())
         elif p.path == "/api/jenkins/live-status":
             try: self._json(self.server.bridge.live_status())
             except Exception as exc: self._error(exc)
@@ -177,7 +234,7 @@ def main():
             server.server_close()
             parser.exit(1, f"Could not enable HTTPS: {exc}\n")
     protocol = "https" if args.cert else "http"
-    print(f"Firmware Release Control ({VERSION}) — SIMULATION ONLY", flush=True)
+    print(f"Firmware Release Control ({VERSION}) — LIVE MONITOR + SIMULATION", flush=True)
     print(f"Listening on {protocol}://{args.host}:{args.port}", flush=True)
     print("Press Ctrl+C to stop.", flush=True)
     try:

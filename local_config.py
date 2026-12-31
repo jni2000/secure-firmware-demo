@@ -138,8 +138,8 @@ class Configuration:
             raise ConfigError("SODIACS vendor and customer require separate API key files")
         if not re.fullmatch(r"[A-Za-z0-9_.-]+",d["github"]["account"]) or not re.fullmatch(r"[A-Za-z0-9_.-]+",d["github"]["repository"]):
             raise ConfigError("GitHub account and repository must be separate names")
-        if d["jenkins"]["job"]!="secure-firmware-manual-demo":
-            raise ConfigError("This demo only permits the fixed secure-firmware-manual-demo Jenkins job")
+        if d["jenkins"]["job"] not in {"secure-firmware-manual-demo","secure-firmware-live-release"}:
+            raise ConfigError("Select one of the two fixed demo Jenkins jobs")
         terminal_url=urlsplit(d["terminal_gateway"]["browser_url"])
         if terminal_url.scheme!="http" or terminal_url.hostname not in {"127.0.0.1","localhost"} or not terminal_url.port or terminal_url.path:
             raise ConfigError("Terminal gateway must be HTTP on 127.0.0.1 or localhost, with an explicit port")

@@ -71,6 +71,7 @@ def prepare(config_path, *, initialize=False):
     # state migration. The new lock is shared by container and updated host CLI.
     with locked(legacy.with_suffix(".lock")):
         private_dir(state_dir,create=True)
+        private_dir(root/"listener-status",create=True)
         state=state_dir/"live-listener.json"
         with locked(state.with_suffix(".lock")):
             require(not legacy.is_symlink() and not state.is_symlink(),"Unsafe listener state")

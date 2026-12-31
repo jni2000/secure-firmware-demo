@@ -72,26 +72,71 @@ class JenkinsBridge:
         sha=sha if re.fullmatch(r"[0-9a-f]{40}",sha) else ""
         rid=rid if re.fullmatch(r"[1-9][0-9]{0,18}",rid) else ""
         _,_,raw=self._request(job+"/"+str(number)+"/consoleText",limit=2_097_152)
-        stages={"VALIDATING_PUSH","PUSH_VALIDATED","CHECKOUT","CHECKOUT_COMPLETE",
-                "SCANNING","SCAN_COMPLETE","WAITING_APPROVAL","APPROVED","SIGNING",
-                "SIGNED_UNVERIFIED","PUBLICATION_BLOCKED"}
+        stages={"VALIDATING_PUSH":"Validating GitHub push","PUSH_VALIDATED":"Push validated",
+                "CHECKOUT":"Fetching exact revision","CHECKOUT_COMPLETE":"Checkout complete",
+                "SCANNING":"SODIACS upload / scan / report retrieval","SCAN_COMPLETE":"Scan complete",
+                "WAITING_APPROVAL":"Waiting for Jenkins approval","APPROVED":"Approval recorded",
+                "SIGNING":"PRiSM signing","SIGNED_UNVERIFIED":"Signatures received (unverified)",
+                "PUBLICATION_BLOCKED":"Publication blocked"}
         stage="QUEUED"
+        history=[]
         events=[]
+        console=[]
+        stop_reason=None
+        # Only our trusted stage markers and known API routes are exposed.
+        # Never send arbitrary console text, command arguments, auth data or URLs.
+        resource=r"[A-Za-z0-9_.%-]{1,128}"
+        scan_route=r"/SoftwarePackages(?:/"+resource+r"(?:/uploads(?:/"+resource+r"(?:/parts/[0-9]+|/complete)?)?|/scans(?:/"+resource+r"(?:/summary|/download)?)?)?)?"
         for line in raw.decode("utf-8",errors="replace").splitlines():
-            match=re.search(r"(?:^|\s)LIVE_STAGE\|([A-Z_]+)$",line.strip())
-            if match and match.group(1) in stages: stage=match.group(1)
-            match=re.search(r"(?:^|\s)(SODIACS|PRISM)_EVENT\|(\{.*\})$",line.strip())
+            line=line.strip()
+            stamp=re.match(r"^(\d{2}:\d{2}:\d{2})\s",line)
+            prefix=(stamp.group(1)+"  ") if stamp else ""
+            body=line[stamp.end():].strip() if stamp else line
+            match=re.fullmatch(r"LIVE_STAGE\|([A-Z_]+)",body)
+            if match and match.group(1) in stages:
+                stage=match.group(1)
+                if stage not in history: history.append(stage)
+                console.append(prefix+"[Jenkins] "+stages[stage])
+                continue
+            known_errors={
+                "Live stage failed: Signing not opted in; scan evidence retained":"Scan-only mode — signing not enabled",
+                "Live stage failed: Scan policy failed or invalid report binding; review artifacts":"Scan policy or report validation failed",
+                "Live stage failed: Branch moved after scan; refuse signing of superseded revision":"Branch moved — signing stopped",
+                "Live stage failed: CalledProcessError":"Stage command failed — open full Jenkins console",
+            }
+            for message,reason in known_errors.items():
+                if body==message:
+                    stop_reason=reason
+                    console.append(prefix+"[Jenkins] "+reason)
+                    break
+            match=re.fullmatch(r"(SODIACS|PRISM)_EVENT\|(\{.*\})",body)
             if not match: continue
             try: event=json.loads(match.group(2))
             except ValueError: continue
             if not isinstance(event,dict): continue
+            api=match.group(1)
             method=event.get("method")
             route=event.get("path")
             status=event.get("status")
-            if method in {"GET","POST","PUT","DELETE","PATCH","HEAD"} and isinstance(route,str) and re.fullmatch(r"/[A-Za-z0-9_./%-]{1,300}",route) and (type(status) is int or status=="transport-error"):
-                events.append({"api":match.group(1),"method":method,"path":route,"status":status})
-            elif event.get("event")=="scan-status" and status in {"Pending","Queued","Created","InProgress","Running","Completed","Failed","Cancelled","Canceled","Processing","Submitted","Preparing","Finalizing"}:
-                events.append({"api":"SODIACS","method":"POLL","path":"Scan status","status":status})
+            entry=None
+            valid_route=isinstance(route,str) and (
+                (api=="PRISM" and route=="/v1/signatureoverhash") or
+                (api=="SODIACS" and re.fullmatch(scan_route,route)))
+            if isinstance(method,str) and method in {"GET","POST","PUT","DELETE","PATCH","HEAD"} and valid_route and ((type(status) is int and 100<=status<=599) or status=="transport-error"):
+                entry={"api":api,"method":method,"path":route,"status":status}
+            elif api=="SODIACS" and event.get("event")=="scan-status" and isinstance(status,str) and status in {"Pending","Queued","Created","InProgress","Running","Completed","Failed","Cancelled","Canceled","Processing","Submitted","Preparing","Finalizing"}:
+                entry={"api":api,"method":"POLL","path":"Scan status","status":status}
+            elif api=="SODIACS" and event.get("event") in ("scan-resumed","scan-evidence-ready"):
+                pid,sid=event.get("packageId"),event.get("scanId")
+                if all(isinstance(v,str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}",v) for v in (pid,sid)):
+                    label="Resumed existing scan" if event["event"]=="scan-resumed" else "Scan evidence ready"
+                    console.append(prefix+"[SODIACS] "+label+" · package "+pid+" · scan "+sid)
+            if entry is not None:
+                duration=event.get("durationMs")
+                if type(duration) is int and 0<=duration<=3_600_000: entry["duration_ms"]=duration
+                if stamp: entry["time"]=stamp.group(1)
+                events.append(entry)
+                console.append(prefix+"["+api+"] "+entry["method"]+" "+entry["path"]+" → "+str(entry["status"]))
         names={"scan-report.json","vulns.json","vulns.pdf","sbom.json","vex.json","scan-detail.json","scan-summary.json","upload-file.json"}
         artifacts=[]
         for artifact in data.get("artifacts",[]):
@@ -103,9 +148,16 @@ class JenkinsBridge:
         # Browser URL, not container-internal host; no access tokens or raw logs.
         url=self.settings["browser_url"].rstrip("/")+job+"/"+str(number)+"/"
         result=data.get("result")
-        if result not in {"SUCCESS","FAILURE","ABORTED","UNSTABLE","NOT_BUILT",None}: result=None
+        if result is not None and (not isinstance(result,str) or result not in {"SUCCESS","FAILURE","ABORTED","UNSTABLE","NOT_BUILT"}): result=None
+        if result is not None: console.append("[Jenkins] Finished: "+result)
         return {"build":number,"building":data.get("building") is True,"result":result,"stage":stage,
-                "commit":sha,"github_run_id":rid,"build_url":url,"artifacts":artifacts,"events":events[-25:]}
+                "stage_history":history,"stop_reason":stop_reason,
+                "commit":sha,"github_run_id":rid,"build_url":url,"artifacts":artifacts,
+                "events":events[-80:],"event_count":len(events),"console":"\n".join(console[-140:]),
+                # Real publication has not been implemented. Never infer a
+                # customer release from scan, signing, a synthetic marker or SUCCESS.
+                "publication_status":"blocked" if stage=="PUBLICATION_BLOCKED" else "not_published",
+                "notification_ready":False}
 
     def start(self,scenario,commit_sha):
         if not isinstance(commit_sha,str) or not re.fullmatch(r'[0-9a-f]{40}',commit_sha):

@@ -91,6 +91,11 @@ On a BRAND-NEW installation with no previous listener state, use
 `prepare_listener.py --init` instead, once before the first firmware push.
 Never use --init to migrate an initialized listener.
 
+The script also creates the private runtime/listener-status directory,
+mounted writable into the listener and read-only into the dashboard. It
+contains only a bounded, sanitized status snapshot (not the deduplication
+ledger, credentials or Docker socket).
+
 The script takes the original process lock before atomically moving
 `runtime/live-listener.json` into `runtime/listener-state/live-listener.json`.
 It preserves all existing queued, submitting and needs-reconciliation records
@@ -167,6 +172,35 @@ bounded to 1000 runs since init; this is a low-volume demo, not a production
 queue. If using the standalone listener temporarily, stop the container first;
 the updated host CLI automatically uses the migrated state and same process
 lock. Never run an old listener script against a different copy of the state.
+
+### Live dashboard
+
+The dashboard defaults to Live. Its GitHub & listener panel shows readiness,
+poll interval, last successful poll, previously recorded/skipped run counts
+and recent listener events. The live Jenkins and API windows show allowlisted
+stage markers, HTTP methods/routes/statuses and archived report links from the
+latest real build, with a link to the full Jenkins console. The dashboard
+does not receive raw Jenkins logs or vendor credentials. A stale heartbeat
+is identified as such, not shown as connected. Scan-only stops are identified
+explicitly; the real customer notification stays pending/blocked because
+verification and publication are not implemented. Simulation is a separate
+view behind the mode switch. Switching views does not start or stop any job
+or listener, or reload either SSH terminal.
+
+To upgrade an existing four-service installation to the new dashboard,
+stop listener, apply the patch, rerun prepare_listener.py without --init to
+create the status mount while preserving the original run IDs, then rebuild
+and recreate only dashboard and listener:
+
+    docker compose -f compose.yaml -f compose.live.yaml stop listener
+    python3 integration/live/prepare_listener.py
+    LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) docker compose -f compose.yaml -f compose.live.yaml up -d --build --force-recreate --no-deps dashboard listener
+
+No Jenkins job definition, PRiSM staging or terminal configuration change is
+required. The input config mode remains simulation for the protected
+synthetic POST endpoint; Live is a read-only dashboard view. Both fixed job
+names are accepted in jenkins.job, but the synthetic start button can never
+trigger the live job.
 
 ## 5. Add the sole workflow file to the SOFTWARE repository
 

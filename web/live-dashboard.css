@@ -1,0 +1,35 @@
+/* Keep the existing dashboard theme and both real SSH iframes. */
+[hidden]{display:none!important}
+.mode-switch{display:inline-flex;align-items:center;gap:3px;padding:3px;border:1px solid rgba(126,139,160,.32);border-radius:9px}
+.mode-switch button{font:inherit;font-size:12px;font-weight:600;border:0;border-radius:6px;cursor:pointer;color:inherit;background:transparent;padding:7px 13px}
+.mode-switch button[aria-pressed=true]{color:#fff;background:#2563eb}
+.mode-switch button:focus-visible,.listener-details summary:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
+#liveOverview .metric-value{font-size:clamp(17px,2vw,25px);overflow-wrap:anywhere}
+#liveOverview .metric-sub{overflow-wrap:anywhere}
+#liveProgress{background:#2563eb;height:100%;width:0;transition:width .3s ease}
+#liveStages .stage-circle{font-weight:700}
+#liveStages .stage.failed .stage-circle{background:#b91c1c;color:#fff;border-color:#b91c1c}
+#liveStages .stage.blocked .stage-circle{background:#a16207;color:#fff;border-color:#a16207}
+.listener-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;padding:12px 18px}
+.listener-stats>div{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0;border:1px solid rgba(126,139,160,.25);border-radius:8px;padding:10px}
+.listener-stats small{font-size:11px;opacity:.75}
+.listener-stats strong{font-size:16px}
+.listener-details{padding:0 18px 16px}
+.listener-details summary{cursor:pointer;font-size:13px;font-weight:600;margin:5px 0 10px}
+.live-console{background:#111827;color:#dbe7f3;border-radius:8px;padding:14px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;height:300px;overflow:auto;margin:10px 16px}
+.listener-console{height:190px;margin:0}
+.live-grid{align-items:start}
+.live-grid .panel{min-width:0}
+.live-api-table{height:300px;overflow:auto;margin:10px 16px;border:1px solid rgba(126,139,160,.26);border-radius:8px}
+.live-api-row{display:grid;grid-template-columns:47px 65px minmax(0,1fr) 80px;gap:7px;align-items:start;padding:10px 8px;border-bottom:1px solid rgba(126,139,160,.2);font-size:12px}
+.live-api-row small{font-size:10px;opacity:.72}
+.live-api-row .api-route{overflow-wrap:anywhere;font:11px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}
+.live-api-row .api-status{font-weight:700;overflow-wrap:anywhere}
+.live-api-row .api-ok{color:#16a34a}
+.live-api-row .api-failed{color:#ef4444}
+.live-api-row .api-pending{color:#b7791f}
+.live-report-footer{display:flex;align-items:flex-start;flex-direction:column;gap:8px}
+#liveReports{display:flex;gap:6px;flex-wrap:wrap;font-size:12px;align-items:center}
+#liveReports a{border:1px solid rgba(126,139,160,.25);border-radius:6px;padding:5px 8px}
+#liveJobRef{overflow-wrap:anywhere;min-width:0}
+@media(max-width:800px){.listener-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.live-grid{grid-template-columns:1fr}.mode-switch button{padding:6px 8px}.topright{flex-wrap:wrap}}
