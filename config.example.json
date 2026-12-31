@@ -1,10 +1,10 @@
 {
   "mode": "simulation",
   "github": {
-    "account": "your-github-org-or-user",
-    "repository": "secure-firmware",
+    "account": "jni2000",
+    "repository": "stm32-mw-mcuboot",
     "branch": "main",
-    "user": "your-github-user",
+    "user": "jni2000",
     "ssh_key_file": "secrets/github_ssh_key",
     "api_token_file": "secrets/github_api_token",
     "known_hosts_file": "secrets/github_known_hosts"

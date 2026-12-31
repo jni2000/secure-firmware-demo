@@ -1,0 +1,92 @@
+// Separate live job; install only in a trusted Jenkins controller/agent.
+// No code from the firmware repository is executed.
+pipeline {
+  agent any
+  options {
+    timestamps()
+    disableConcurrentBuilds()
+    skipDefaultCheckout(true)
+    timeout(time: 90, unit: 'MINUTES')
+    buildDiscarder(logRotator(numToKeepStr: '20', artifactNumToKeepStr: '20'))
+  }
+  parameters {
+    string(name: 'REPOSITORY', defaultValue: 'jni2000/stm32-mw-mcuboot')
+    string(name: 'BRANCH', defaultValue: 'main')
+    string(name: 'COMMIT_SHA', defaultValue: '')
+    string(name: 'GITHUB_RUN_ID', defaultValue: '')
+  }
+  environment {
+    LIVE_CONFIG_FILE = '/opt/firmware-live/config/config.json'
+    LIVE_STAGE_SCRIPT = '/opt/firmware-live/bin/run_stage.py'
+  }
+  stages {
+    stage('Verify GitHub push') {
+      steps {
+        deleteDir()
+        echo 'LIVE_STAGE|VALIDATING_PUSH'
+        sh 'python3 "$LIVE_STAGE_SCRIPT" preflight'
+        echo 'LIVE_STAGE|PUSH_VALIDATED'
+      }
+    }
+    stage('Clone exact revision') {
+      steps {
+        echo 'LIVE_STAGE|CHECKOUT'
+        sh 'python3 "$LIVE_STAGE_SCRIPT" checkout'
+        echo 'LIVE_STAGE|CHECKOUT_COMPLETE'
+      }
+    }
+    stage('SODIACS upload, scan, poll, download') {
+      steps {
+        echo 'LIVE_STAGE|SCANNING'
+        sh 'python3 "$LIVE_STAGE_SCRIPT" scan'
+        echo 'LIVE_STAGE|SCAN_COMPLETE'
+      }
+      post {
+        always {
+          archiveArtifacts artifacts: 'source/evidence/*.json,source/evidence/*.pdf',
+                           allowEmptyArchive: true, fingerprint: true
+        }
+      }
+    }
+    stage('Review actual scan reports') {
+      steps {
+        script {
+          env.APPROVED_SCAN_REPORT_SHA256 = sh(returnStdout: true, script: 'python3 "$LIVE_STAGE_SCRIPT" review-digest').trim()
+          def authorized = sh(returnStdout: true, script: 'python3 "$LIVE_STAGE_SCRIPT" approver').trim()
+          if (!(env.APPROVED_SCAN_REPORT_SHA256 ==~ /[0-9a-f]{64}/)) { error('Missing evidence digest') }
+          echo 'LIVE_STAGE|WAITING_APPROVAL'
+          def reviewer = timeout(time: 45, unit: 'MINUTES') {
+            input message: "Review archived vulnerability PDF/JSON, SBOM and VEX for ${params.COMMIT_SHA}. Scan index SHA-256: ${env.APPROVED_SCAN_REPORT_SHA256}. Approve PRiSM signing only?",
+                  ok: 'Approve signing', submitter: authorized, submitterParameter: 'APPROVER'
+          }
+          if (reviewer != authorized) { error('Reviewer does not match configured approver') }
+          env.LIVE_REVIEWER = reviewer
+          echo 'LIVE_STAGE|APPROVED'
+        }
+      }
+    }
+    stage('PRiSM signature over hash') {
+      steps {
+        echo 'LIVE_STAGE|SIGNING'
+        sh 'python3 "$LIVE_STAGE_SCRIPT" sign'
+        echo 'LIVE_STAGE|SIGNED_UNVERIFIED'
+      }
+      post {
+        always {
+          archiveArtifacts artifacts: 'source/signing/*.sig,source/signing/*.json',
+                           allowEmptyArchive: true, fingerprint: true
+        }
+      }
+    }
+    stage('Publication gate — blocked') {
+      steps {
+        echo 'LIVE_STAGE|PUBLICATION_BLOCKED'
+        error('Real PRiSM responses archived, NOT independently verified. SODIACS publication contract still required. No customer-release notification.')
+      }
+    }
+  }
+  post {
+    unsuccessful { echo 'Live release stopped; do not infer publication or customer readiness.' }
+    always { echo 'Live pipeline finished (see Jenkins stages and archived evidence).' }
+  }
+}

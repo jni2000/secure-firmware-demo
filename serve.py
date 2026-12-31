@@ -91,6 +91,9 @@ class DemoHandler(SimpleHTTPRequestHandler):
         elif p.path == "/api/jenkins/check":
             try: self._json(self.server.bridge.check())
             except Exception as exc: self._error(exc)
+        elif p.path == "/api/jenkins/live-status":
+            try: self._json(self.server.bridge.live_status())
+            except Exception as exc: self._error(exc)
         elif p.path == "/api/jenkins/status":
             try: self._json(self.server.bridge.status(parse_qs(p.query).get("id",[""])[0]))
             except Exception as exc: self._error(exc)

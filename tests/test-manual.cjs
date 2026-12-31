@@ -9,15 +9,17 @@ let published=false,requests=[];
 const fetch=async(url,opts={})=>{
  requests.push({url,opts});
  if(url==="/api/config")return {ok:true,json:async()=>config};
+ if(url==="/api/jenkins/live-status")return {ok:true,json:async()=>({build:9,building:true,result:null,stage:"WAITING_APPROVAL",commit:sha,github_run_id:"123",build_url:"http://127.0.0.1:8080/job/secure-firmware-live-release/9/",events:[],artifacts:[]})};
  if(url==="/api/jenkins/start"){assert.equal(JSON.parse(opts.body).commit_sha,sha);return {ok:true,json:async()=>({id:"run"})}}
  if(url.includes("/api/jenkins/status"))return {ok:true,json:async()=>published?{commit_sha:sha,status:"SUCCESS",stages:Object.fromEntries(Array.from({length:8},(_,i)=>[i,"COMPLETE"])),notification_ready:true,finished:true,console:"Simulated publication complete",apis:[],build:3}:{commit_sha:sha,status:"WAITING FOR APPROVAL",stages:{0:"COMPLETE",3:"WAITING"},notification_ready:false,finished:false,console:"Awaiting review",apis:[],build:3}};
  throw Error("Unexpected API call: "+url)
 };
-const ctx=vm.createContext({document,fetch,console,confirm:()=>true,sessionStorage:{setItem(k,v){storage.set(k,v)},getItem(k){return storage.get(k)||null}},setTimeout:()=>1,clearTimeout(){}});
+const ctx=vm.createContext({document,fetch,console,confirm:()=>true,sessionStorage:{setItem(k,v){storage.set(k,v)},getItem(k){return storage.get(k)||null}},setTimeout:()=>1,clearTimeout(){},setInterval:()=>1});
 vm.runInContext(fs.readFileSync(path.join(__dirname,"../web/manual.js"),"utf8"),ctx);
 (async()=>{
  await new Promise(setImmediate);await new Promise(setImmediate);
  assert.equal(getNode("notificationBadge").textContent,"Pending");
+ assert.match(getNode("liveJobStage").textContent,/Waiting for authenticated Jenkins approval/);
  assert.equal(getNode("devFrame").src,"http://127.0.0.1:8090/terminal/developer");
  assert.equal(getNode("customerFrame").src,"http://127.0.0.1:8090/terminal/customer");
  getNode("pushedSha").value=sha;

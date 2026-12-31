@@ -1,0 +1,8 @@
+# Run with: docker compose -f compose.yaml -f compose.live.yaml up -d --build
+# Mount only staged live config (vendor scan key, read-only GitHub token, PRiSM credentials).
+services:
+  jenkins:
+    volumes:
+      - ./integration/ci:/opt/firmware-live/ci:ro
+      - ./integration/live:/opt/firmware-live/bin:ro
+      - ./runtime/live-credentials:/opt/firmware-live/config:ro

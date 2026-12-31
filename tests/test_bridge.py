@@ -23,7 +23,7 @@ from jenkins_api import JenkinsBridge,BridgeError
 TOKEN="test-secret-never-returned"
 AUTH="Basic "+base64.b64encode(("demo-operator:"+TOKEN).encode()).decode()
 SHA="a"*40
-EXPECTED={"COMMIT_SHA":[SHA],"REPOSITORY":["your-github-org-or-user/secure-firmware"],"BRANCH":["main"],"SIGN_REPORT":["true"],"APPROVER":["demo-operator"],"SCENARIO":["normal"]}
+EXPECTED={"COMMIT_SHA":[SHA],"REPOSITORY":["jni2000/stm32-mw-mcuboot"],"BRANCH":["main"],"SIGN_REPORT":["true"],"APPROVER":["demo-operator"],"SCENARIO":["normal"]}
 
 class FakeJenkins(BaseHTTPRequestHandler):
     phase="waiting"
@@ -60,6 +60,13 @@ class FakeJenkins(BaseHTTPRequestHandler):
         elif path=="/job/secure-firmware-manual-demo/7/consoleText":
             self.send(200,(b"DEMO_STAGE|0|COMPLETE\nDEMO_STAGE|3|WAITING" if self.phase=="waiting" else
                            (b"DEMO_STAGE|3|COMPLETE\nDEMO_STAGE|6|COMPLETE\nDEMO_STAGE|7|COMPLETE\nDEMO_API|POST|/releases|201\nDASHBOARD_NOTICE|APPROVED_DEMO_RELEASE|"+(("b"*40 if self.phase=="wrong-sha" else SHA).encode()))))
+        elif path=="/job/secure-firmware-live-release/lastBuild/api/json":
+            self.send(200,{"number":9,"building":True,"result":None,"actions":[{"parameters":[
+                {"name":"COMMIT_SHA","value":SHA},{"name":"GITHUB_RUN_ID","value":"123"},
+                {"name":"PRIVATE_TOKEN","value":TOKEN}]}],
+                "artifacts":[{"relativePath":"source/evidence/vulns.pdf"},{"relativePath":"secrets/private.key"}]})
+        elif path=="/job/secure-firmware-live-release/9/consoleText":
+            self.send(200,b'LIVE_STAGE|WAITING_APPROVAL\nSODIACS_EVENT|{"method":"GET","path":"/SoftwarePackages/1/scans/2","status":200}\nSODIACS_EVENT|{"method":"GET","path":"/hidden?token=secret","status":200}\n'+TOKEN.encode())
         else: self.send(404,{})
 
 class BridgeTests(unittest.TestCase):
@@ -92,7 +99,7 @@ class BridgeTests(unittest.TestCase):
         self.assertNotIn(TOKEN,json.dumps(c.public()))
         self.assertNotIn("client_id",json.dumps(c.public()))
         self.assertEqual(c.jenkins_token(),TOKEN)
-        self.assertEqual(c.demo_defaults()["repo"],"your-github-org-or-user/secure-firmware")
+        self.assertEqual(c.demo_defaults()["repo"],"jni2000/stm32-mw-mcuboot")
 
     def test_bad_secret_reference_and_live_mode_rejected(self):
         for field,value in (("api_token_file","../../private"),("api_token_file","secrets/api_token")):
@@ -167,6 +174,17 @@ class BridgeTests(unittest.TestCase):
         finally:
             dashboard.shutdown()
             dashboard.server_close()
+
+    def test_live_status_redaction(self):
+        b=JenkinsBridge(Configuration(self.path))
+        r=b.live_status()
+        self.assertEqual(r["stage"],"WAITING_APPROVAL")
+        self.assertEqual(r["commit"],SHA)
+        self.assertEqual(r["github_run_id"],"123")
+        self.assertEqual(r["artifacts"],["source/evidence/vulns.pdf"])
+        self.assertEqual(len(r["events"]),1)
+        self.assertNotIn(TOKEN,json.dumps(r))
+        self.assertNotIn("token=secret",json.dumps(r))
 
     def test_bad_token_permissions(self):
         self.token.chmod(0o644)

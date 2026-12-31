@@ -55,6 +55,58 @@ class JenkinsBridge:
         info=self._json(self.job+"/api/json?tree=name,buildable")
         return {"connected":True,"job":info.get("name","secure-firmware-manual-demo"),"buildable":bool(info.get("buildable"))}
 
+    def live_status(self):
+        """Read only the fixed live job. Never return raw logs or parameters."""
+        job="/job/secure-firmware-live-release"
+        data=self._json(job+"/lastBuild/api/json?tree=number,building,result,actions[parameters[name,value]],artifacts[relativePath]")
+        number=data.get("number")
+        if type(number) is not int or number<=0:
+            raise BridgeError("No live build yet")
+        params={}
+        for action in data.get("actions",[]):
+            for item in action.get("parameters",[]):
+                if item.get("name") in {"COMMIT_SHA","GITHUB_RUN_ID"}:
+                    params[item["name"]]=str(item.get("value",""))
+        sha=params.get("COMMIT_SHA","")
+        rid=params.get("GITHUB_RUN_ID","")
+        sha=sha if re.fullmatch(r"[0-9a-f]{40}",sha) else ""
+        rid=rid if re.fullmatch(r"[1-9][0-9]{0,18}",rid) else ""
+        _,_,raw=self._request(job+"/"+str(number)+"/consoleText",limit=2_097_152)
+        stages={"VALIDATING_PUSH","PUSH_VALIDATED","CHECKOUT","CHECKOUT_COMPLETE",
+                "SCANNING","SCAN_COMPLETE","WAITING_APPROVAL","APPROVED","SIGNING",
+                "SIGNED_UNVERIFIED","PUBLICATION_BLOCKED"}
+        stage="QUEUED"
+        events=[]
+        for line in raw.decode("utf-8",errors="replace").splitlines():
+            match=re.search(r"(?:^|\s)LIVE_STAGE\|([A-Z_]+)$",line.strip())
+            if match and match.group(1) in stages: stage=match.group(1)
+            match=re.search(r"(?:^|\s)(SODIACS|PRISM)_EVENT\|(\{.*\})$",line.strip())
+            if not match: continue
+            try: event=json.loads(match.group(2))
+            except ValueError: continue
+            if not isinstance(event,dict): continue
+            method=event.get("method")
+            route=event.get("path")
+            status=event.get("status")
+            if method in {"GET","POST","PUT","DELETE","PATCH","HEAD"} and isinstance(route,str) and re.fullmatch(r"/[A-Za-z0-9_./%-]{1,300}",route) and (type(status) is int or status=="transport-error"):
+                events.append({"api":match.group(1),"method":method,"path":route,"status":status})
+            elif event.get("event")=="scan-status" and status in {"Pending","Queued","Created","InProgress","Running","Completed","Failed","Cancelled","Canceled","Processing","Submitted"}:
+                events.append({"api":"SODIACS","method":"POLL","path":"Scan status","status":status})
+        names={"scan-report.json","vulns.json","vulns.pdf","sbom.json","vex.json","scan-detail.json","scan-summary.json","upload-file.json"}
+        artifacts=[]
+        for artifact in data.get("artifacts",[]):
+            path=artifact.get("relativePath","")
+            if path.startswith("source/evidence/") and path.split("/")[-1] in names and path.count("/")==2:
+                artifacts.append(path)
+            elif path=="source/signing/signatures.json":
+                artifacts.append(path)
+        # Browser URL, not container-internal host; no access tokens or raw logs.
+        url=self.settings["browser_url"].rstrip("/")+job+"/"+str(number)+"/"
+        result=data.get("result")
+        if result not in {"SUCCESS","FAILURE","ABORTED","UNSTABLE","NOT_BUILT",None}: result=None
+        return {"build":number,"building":data.get("building") is True,"result":result,"stage":stage,
+                "commit":sha,"github_run_id":rid,"build_url":url,"artifacts":artifacts,"events":events[-25:]}
+
     def start(self,scenario,commit_sha):
         if not isinstance(commit_sha,str) or not re.fullmatch(r'[0-9a-f]{40}',commit_sha):
             raise BridgeError('Enter the full 40-character manually pushed commit SHA')

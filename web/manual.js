@@ -40,7 +40,7 @@
    $("buildMetric").textContent=built?"Completed":retrieved?"Ready to build":"Pending";
    badge("workflowBadge",built?"Customer build reported":notice?"Customer action required":record?.status||"Ready",built?"green":notice?"waiting":record?.status==="FAILURE"?"failed":live?"running":"neutral");
    $("notificationIndicator").classList.toggle("ready",notice);
-   $("notificationTitle").textContent=notice?"Approved demo release available for customer":"Waiting for supplier publication";
+   $("notificationTitle").textContent=notice?"Simulated release available for customer":"Waiting for simulated supplier publication";
    $("notificationText").textContent=notice?"Commit "+releaseSha+" · Manually retrieve the matching GitHub commit and build. No email sent.":"The indicator updates only after a successful Jenkins demo publication. No email is sent.";
    badge("notificationBadge",notice?"Release ready":"Pending",notice?"green":"neutral");
    $("customerHint").textContent=notice?"Manually git fetch/pull (or clone) "+cfg.github.account+"/"+cfg.github.repository+", then verify/check out the approved commit "+releaseSha+". Use your own build commands.":"When notified, manually clone or pull your real GitHub repository, check out the released commit, and run your own build commands.";
@@ -115,6 +115,31 @@
    $("pushedSha").value="";$("retrievedSha").value="";$("buildEvidence").value="";
    $("jenkinsConsole").textContent="No build tracked.";showApi([]);safeStore();render()
  }
+ let livePollBusy=false;
+ async function refreshLiveJob(){
+   if(livePollBusy||!cfg)return;
+   livePollBusy=true;
+   try{
+     const r=await json("/api/jenkins/live-status");
+     const stages={QUEUED:"Queued",VALIDATING_PUSH:"Validating GitHub push",PUSH_VALIDATED:"Push validated",CHECKOUT:"Fetching commit",CHECKOUT_COMPLETE:"Checkout complete",SCANNING:"Uploading / scanning / downloading reports",SCAN_COMPLETE:"Scan complete",WAITING_APPROVAL:"Waiting for authenticated Jenkins approval",APPROVED:"Approved",SIGNING:"PRiSM signing",SIGNED_UNVERIFIED:"Signatures received (unverified)",PUBLICATION_BLOCKED:"Publication blocked — verification and publish API pending"};
+     const status=stages[r.stage]||"Unknown";
+     const blocked=r.stage==="PUBLICATION_BLOCKED"||!r.building&&r.result!=="SUCCESS";
+     badge("liveJobBadge",r.stage==="PUBLICATION_BLOCKED"?"Blocked":r.building?"Running":r.result||"Stopped",blocked?"waiting":r.building?"neutral":"green");
+     $("liveJobRef").textContent="Build #"+r.build+" · "+(r.commit||"Unknown SHA");
+     $("liveJobStage").textContent=status+(r.result&&!r.building?" · Jenkins "+r.result:"");
+     $("liveCustomerText").textContent=r.stage==="PUBLICATION_BLOCKED"?"Real signatures received but unverified; no SODIACS publication or customer notification.":"No verified SODIACS publication. Real customer notification remains pending.";
+     safeLink("liveJenkinsLink",r.build_url);
+     if(r.github_run_id)safeLink("liveGithubLink","https://github.com/jni2000/stm32-mw-mcuboot/actions/runs/"+r.github_run_id);
+     $("liveApiLog").textContent=r.events.length?r.events.map(e=>e.api+" "+e.method+" "+e.path+" → "+e.status).join("\n"):"No real vendor call events yet.";
+     $("liveReports").replaceChildren(...r.artifacts.map(path=>{
+       const link=document.createElement("a");link.className="textbtn";link.target="_blank";link.rel="noopener";
+       link.textContent=path.split("/").pop();link.href=r.build_url+"artifact/"+path.split("/").map(encodeURIComponent).join("/");return link;
+     }));
+   }catch(e){
+     badge("liveJobBadge","No live build / unavailable","waiting");
+     $("liveJobStage").textContent="Configure the separate live Jenkins job and listener, then push to GitHub. Check Jenkins directly for status.";
+   }finally{livePollBusy=false}
+ }
  async function init(){
    render();
    try{
@@ -130,6 +155,9 @@
          const url=base+"/terminal/"+role;$(prefix+"Frame").src=url;safeLink(prefix+"Open",url);
        }
      }
+     safeLink("liveGithubLink","https://github.com/jni2000/stm32-mw-mcuboot/actions");
+     safeLink("liveJenkinsLink",cfg.jenkins.browser_url.replace(/\/$/,"")+"/job/secure-firmware-live-release/");
+     refreshLiveJob();setInterval(refreshLiveJob,5000);
      $("jenkinsJob").textContent=cfg.jenkins.job;
      badge("jenkinsBadge",cfg.jenkins.token_ready?"Ready to connect":"API token required",cfg.jenkins.token_ready?"neutral":"waiting");
      const saved=safeLoad();
