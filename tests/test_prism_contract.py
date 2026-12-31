@@ -81,7 +81,9 @@ class ClientTests(unittest.TestCase):
             with patch.dict(os.environ,{"PRISM_CONFIG_FILE":str(path)}):
                 result=load_prism_settings()
                 self.assertEqual(result["identity"],IDENTITY)
-                self.assertEqual(result["client_private_key_file"],str(path.parent/"client-key.pem"))
+                self.assertEqual(result["client_pkcs12_file"],str(path.parent/"client.p12"))
+                self.assertEqual(result["root_ca_file"],str(path.parent/"root-ca.crt"))
+                self.assertEqual(result["sub_ca_files"],[str(path.parent/"sub-ca.crt")])
                 path.chmod(0o644)
                 with self.assertRaises(APIError): load_prism_settings()
 

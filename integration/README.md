@@ -1,6 +1,6 @@
 # Secure firmware release integration starter
 
-This is a reference scaffold, not a configured production deployment. The hosted dashboard is a browser-local simulation. All demo URLs, findings, signing receipts and release IDs are synthetic. The supplied SODIACS scan/download contracts are implemented in the separate client. PRiSM signature-over-hash is implemented from the supplied excerpt, with exact YAML field names, authentication and verification still to confirm. The SODIACS product-version publishing contract is still missing. Never interpret demo signatures as cryptographic signatures or upload demo evidence to production.
+This is a reference scaffold, not a configured production deployment. The hosted dashboard is a browser-local simulation. All demo URLs, findings, signing receipts and release IDs are synthetic. The supplied SODIACS scan/download contracts are implemented in the separate client. PRiSM signature-over-hash is implemented from the supplied excerpt, with PKCS#12/PFX mutual TLS support; exact YAML fields, staging connectivity and signature verification still to confirm. The SODIACS product-version publishing contract is still missing. Never interpret demo signatures as cryptographic signatures or upload demo evidence to production.
 
 ## Flow
 1. GitHub push on an authorized protected branch calls the Jenkins job.
@@ -173,30 +173,55 @@ guess them. Confirm that the other four wire field names match the YAML too.
 
 ### Local staging configuration
 
-The new prism.config.example.json is a separate optional configuration for
-the signing client. Copy it to a private directory outside the software
-checkout; chmod 600. Replace the three placeholder identity key names with
-the exact names in the vendor YAML and insert their values. The user ID must
-match the enrolled client certificate common name. Set the actual base URL
-(before /v1/signatureoverhash), and separate authorized ConfigPaths for
-software and report signatures; both may use the same config if permitted.
-Paths to cert/key/CA can be absolute, relative to the config directory, or
-start with ~. An empty ca_file uses normal system CA trust.
+PRiSM uses mutual TLS with a password-protected PKCS#12 (.p12/.pfx) client
+certificate/private-key bundle and separately supplied root and intermediate
+(sub-CA) certificates. The original bundle is consumed directly; no manual
+PEM extraction is needed. On the Ubuntu signing host install the dependency:
 
-The excerpt refers to a client certificate. The implementation assumes HTTPS
-mutual TLS with PEM client certificate (including the chain if needed) and PEM
-private key, with normal hostname/server-certificate validation and no redirect
-following. Confirm this transport, endpoint and any additional authentication
-with PRiSM. If an encrypted PEM key needs a password, set
-PRISM_CLIENT_KEY_PASSWORD privately; never store it in the JSON. The code only
-accepts hex responses (as described for PKCS#1 and PKCS#7). It does not assume
-the algorithm or container merely from the encoding.
+```sh
+sudo apt-get update
+sudo apt-get install python3-cryptography
+```
+
+Use /usr/bin/python3 with this system package. Choose either:
+- The existing private runtime/config.json (run
+  python3 migrate_prism_config.py runtime/config.json in the demo checkout).
+  Edit its prism object and put the credentials under runtime/secrets/.
+- A private standalone copy of integration/prism.config.example.json outside
+  the software checkout, with file mode 0600.
+
+Set auth_mode to pkcs12, client_pkcs12_file to the bundle, and
+client_pkcs12_password_file to a private file containing only its password
+(one line). Set root_ca_file to your trusted root CA file; sub_ca_files is a
+list of paths to intermediate CA certificates (PEM or DER, including PEM
+bundles). Relative paths resolve against the selected JSON directory.
+Use mode 0600 or 0400 for the config, PFX and password file, and restrict the
+directory to your account. The client can assemble the client certificate
+chain from included and separately supplied intermediate certificates.
+An empty sub_ca_files list is acceptable if the bundle includes any needed
+client intermediates and the server presents its own complete chain.
+The server's hostname and chain must validate against the configured root(s);
+intermediates are not independent trust anchors. No TLS verification bypass
+or redirect following is provided. Temporary PEM key material is encrypted
+with a generated password and removed immediately after loading into TLS.
+
+Replace the three placeholder identity key names with the exact vendor YAML
+names and insert their values. The client user ID must match the enrolled
+certificate common name. Enter the actual API base URL (before
+/v1/signatureoverhash), and separate authorized ConfigPaths for software and
+report signatures (they may be identical if permitted). A migrated legacy
+runtime URL is retained verbatim; remove a trailing /v1 if necessary.
+Keep client_certificate_file and client_private_key_file empty in PKCS#12 mode.
+Existing standalone PEM configs and environment variables continue to work
+with auth_mode=pem (default for legacy environment-based configurations).
+Never put the PFX password in JSON, Git, or logs. The client accepts hex
+signature responses as before and does not infer the signing algorithm.
 
 After a **new successful scan, real human approval and review of the exact
 scan index**, from the same authorized staging source checkout:
 
 ```sh
-export PRISM_CONFIG_FILE="$HOME/.config/prism/config.json"
+export PRISM_CONFIG_FILE="$HOME/scure-firmware-demo/runtime/config.json"
 export REPOSITORY=YOUR_OWNER/YOUR_SOFTWARE_REPO
 export BRANCH=main
 export COMMIT="$(git rev-parse HEAD)"
@@ -205,7 +230,7 @@ export SCAN_REPORT_SHA256=APPROVED_64_HEX_DIGEST
 export REVIEWER=AUTHORIZED_REVIEWER
 export SIGN_REPORT=true
 export PRISM_ENABLE_SIGNING=yes
-python3 /absolute/path/to/scure-firmware-demo/integration/ci/vendor_adapter.py sign
+/usr/bin/python3 /absolute/path/to/scure-firmware-demo/integration/ci/vendor_adapter.py sign
 ```
 
 This is a manual authorized staging trial, not independent reviewer
@@ -213,22 +238,37 @@ authentication (REVIEWER is an audit label). For actual release operations keep
 the signing identity and credentials on a trusted runner behind protected
 workflow code and required reviewers; do not expose an arbitrary signing oracle.
 Use a test signing configuration/key, and never share private keys, real
-credentials or passwords. The existing runtime/config.json remains the
-simulation configuration; the new PRiSM JSON does not change it.
+credentials or passwords. The Docker dashboard and demo Jenkins job remain
+a simulation; setting up the signing credentials does not cause live signing.
 
 ### GitHub signing environment configuration
 
 In the protected controlled-release environment, configure these variables:
-PRISM_BASE, PRISM_SOFTWARE_CONFIG_PATH, PRISM_REPORT_CONFIG_PATH,
-PRISM_SIGNATURE_ENCODING=hex, PRISM_ENABLE_SIGNING=yes (only when authorized).
-Add environment secrets PRISM_IDENTITY_JSON (object with exact YAML field
-names), PRISM_CLIENT_CERT_PEM, PRISM_CLIENT_KEY_PEM, optionally PRISM_CA_PEM
-and PRISM_CLIENT_KEY_PASSWORD. The workflow writes PEM values into a temporary
-private directory, uses them only for the HTTPS client and deletes them on
-exit. Restrict branch, credential scope, runner trust and approvers; verify
-Actions code independently before deploying. Do not enable signing secrets
-on untrusted code or pull requests. The live workflow uses phase=sign, not
-the old phase=release. The obsolete local release command fails closed.
+PRISM_AUTH_MODE=pkcs12, PRISM_BASE, PRISM_SOFTWARE_CONFIG_PATH,
+PRISM_REPORT_CONFIG_PATH, PRISM_SIGNATURE_ENCODING=hex,
+PRISM_ENABLE_SIGNING=yes (only when authorized).
+Add environment secrets:
+
+- PRISM_IDENTITY_JSON: object with the three exact YAML identity field names.
+- PRISM_CLIENT_PKCS12_B64: base64 encoding of the .p12/.pfx bundle.
+- PRISM_PKCS12_PASSWORD: the actual bundle password.
+- PRISM_ROOT_CA_B64: base64 encoding of the root CA file.
+- PRISM_SUB_CA_B64: base64 encoding of a sub-CA file (DER or one combined
+  PEM containing multiple intermediates). Optional if the bundle contains
+  the client intermediates and the service sends its server chain.
+
+Generate single-line base64 using `base64 -w0 FILE` on Ubuntu, and enter it
+privately in the protected environment secrets. Base64 is not encryption.
+The workflow decodes the files in a private temporary directory, writes the
+password to a private file, uses the system Python with cryptography, and
+removes the temporary credentials on exit. Do not commit the files or values.
+Existing PEM-only deployments can keep PRISM_AUTH_MODE=pem (default) and
+PRISM_CLIENT_CERT_PEM, PRISM_CLIENT_KEY_PEM, optionally PRISM_CA_PEM and
+PRISM_CLIENT_KEY_PASSWORD. Restrict branch, credential scope, runner trust
+and approvers; audit and pin workflow dependencies independently before
+deployment. Do not enable secrets on untrusted code or pull requests.
+The live workflow uses phase=sign, not the old phase=release. The obsolete
+local release command fails closed.
 
 ### Still needed
 

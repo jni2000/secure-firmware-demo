@@ -228,7 +228,7 @@ The separate integration kit now implements the supplied SODIACS vendor scan and
 
 ## PRiSM hash-signing update
 
-See `integration/README.md` and `integration/prism.config.example.json` for the separate staging client. New scans record the SODIACS checksum and immutable evidence index; the signing adapter sends software and optional report hashes only after review/opt-in. Signature responses are unverified and no publication is performed. The exact PRiSM YAML fields, authentication and verification policy must be confirmed.
+See `integration/README.md` and `integration/prism.config.example.json` for the separate staging client. New scans record the SODIACS checksum and immutable evidence index; the signing adapter sends software and optional report hashes only after review/opt-in. Signature responses are unverified and no publication is performed. PKCS#12/PFX mutual TLS authentication is implemented; the exact PRiSM YAML fields, live endpoint connectivity and signature verification policy must still be confirmed.
 
 
 ## SODIACS API key configuration
@@ -248,3 +248,28 @@ docker compose up -d --build --force-recreate --no-deps dashboard terminal-gatew
 
 The Docker services still do not mount runtime/secrets and no new live vendor
 calls are triggered by this configuration change.
+
+
+## PRiSM PKCS#12/PFX certificate configuration
+
+Run `python3 migrate_prism_config.py runtime/config.json` to replace the old
+display-only PRiSM credential fields while preserving every other section.
+The migration saves a private, non-overwritten
+runtime/config.json.pre-prism-pkcs12 backup and does not touch any credentials.
+Check the retained API base URL (before /v1/signatureoverhash), the identity
+fields against the vendor YAML, and the authorized software/report ConfigPaths.
+Install python3-cryptography on the signing host and store the .p12/.pfx,
+password file, root CA and sub-CA certificates in runtime/secrets/; update the
+file references to match their actual names. See integration/README.md for
+private config, protected GitHub secrets and local signing instructions.
+The standalone integration client accepts PRISM_CONFIG_FILE pointing to
+runtime/config.json or a private standalone config. The existing PEM option
+remains supported. As with the SODIACS schema update, close terminal sessions
+and rebuild the dashboard and gateway (do not remove the Jenkins volume):
+
+```sh
+docker compose up -d --build --force-recreate --no-deps dashboard terminal-gateway
+```
+
+No new credentials are mounted into either service and no real signing or
+publication happens automatically.

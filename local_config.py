@@ -10,7 +10,9 @@ ROOT = Path(__file__).resolve().parent
 EXAMPLE = ROOT / "config.example.json"
 SCHEMA = {
     "github": ("account","repository","branch","user","ssh_key_file","api_token_file","known_hosts_file"),
-    "prism": ("api_base_url","client_id","client_secret_file","api_token_file"),
+    "prism": ("api_base_url","identity","software_config_path","report_config_path","signature_encoding",
+              "auth_mode","client_pkcs12_file","client_pkcs12_password_file","root_ca_file","sub_ca_files",
+              "client_certificate_file","client_private_key_file"),
     "sodiacs": ("scan_api_base_url","publish_api_base_url","customer_api_base_url","api_key_header","vendor_api_key_file","customer_api_key_file"),
     "development": ("host_label","ip","ssh_port","ssh_user","ssh_key_file","known_hosts_file","ssh_auth"),
     "customer": ("host_label","ip","ssh_port","ssh_user","ssh_key_file","known_hosts_file","ssh_auth"),
@@ -35,6 +37,23 @@ def normalize_sodiacs(section):
                 "api_key_header":"X-API-KEY",
                 "vendor_api_key_file":"secrets/sodiacs_vendor_api_key",
                 "customer_api_key_file":"secrets/sodiacs_customer_api_key"}
+    return section
+
+LEGACY_PRISM_FIELDS={"api_base_url","client_id","client_secret_file","api_token_file"}
+
+def normalize_prism(section):
+    """Only migrate the old simulation-only OAuth placeholder; never copy credentials."""
+    if isinstance(section,dict) and set(section)==LEGACY_PRISM_FIELDS:
+        return {"api_base_url":section["api_base_url"],
+                "identity":{"REPLACE_WITH_SYSTEM_ID_FIELD_FROM_YAML":"your-client-system-id",
+                            "REPLACE_WITH_USER_ID_FIELD_FROM_YAML":"your-client-user-id",
+                            "REPLACE_WITH_SITE_FIELD_FROM_YAML":"your-client-site"},
+                "software_config_path":"/Platform/Project/Model/SoftwareConfig",
+                "report_config_path":"/Platform/Project/Model/ReportConfig","signature_encoding":"hex",
+                "auth_mode":"pkcs12","client_pkcs12_file":"secrets/prism-client.p12",
+                "client_pkcs12_password_file":"secrets/prism-p12-password",
+                "root_ca_file":"secrets/prism-root-ca.crt","sub_ca_files":["secrets/prism-sub-ca.crt"],
+                "client_certificate_file":"","client_private_key_file":""}
     return section
 
 def is_url(value, schemes):
@@ -64,6 +83,7 @@ class Configuration:
         if d["mode"]!="simulation":
             raise ConfigError("Only simulation mode is supported; live vendor operations are not implemented")
         d["sodiacs"]=normalize_sodiacs(d["sodiacs"])
+        d["prism"]=normalize_prism(d["prism"])
         # Existing manual-git configurations were key-only. Preserve their
         # behavior unless the operator explicitly selects password login.
         for role in ("development","customer"):
@@ -78,16 +98,37 @@ class Configuration:
                     if type(value) is not bool: raise ConfigError(f"Expected boolean: {field}")
                 elif key=="ssh_port":
                     if type(value) is not int or not 1<=value<=65535: raise ConfigError(f"Invalid port: {field}")
+                elif section=="prism" and key=="identity":
+                    if not isinstance(value,dict) or len(value)!=3:
+                        raise ConfigError("Expected three PRiSM identity fields")
+                    for name,item in value.items():
+                        text(name,field);text(item,field)
+                    if len({name.casefold() for name in value})!=3 or any(name.casefold() in {"hash","hashalgo","configpath","signature"} for name in value):
+                        raise ConfigError("Invalid PRiSM identity field name")
+                elif section=="prism" and key=="sub_ca_files":
+                    if not isinstance(value,list) or len(value)>32:
+                        raise ConfigError("Expected PRiSM intermediate CA file list")
+                    for item in value:
+                        text(item,field)
+                        self._secret_reference(section,key,item)
                 elif key in {"allowed_hosts","allowed_origins"}:
                     if not isinstance(value,list) or not value: raise ConfigError(f"Expected nonempty list: {field}")
                     for item in value: text(item,field)
                 else:
-                    text(value,field,allow_empty=(key=="approver" or key.endswith("_file") or key=="client_id"))
+                    text(value,field,allow_empty=(key=="approver" or key.endswith("_file") or key in {"client_id","report_config_path"}))
                 if key.endswith("_file") and value:
                     self.secret_path(section,key)
                 if key.endswith("_url"):
                     schemes={"http","https"} if section in {"jenkins","terminal_gateway"} else {"https"}
                     if not is_url(value,schemes): raise ConfigError(f"Invalid URL: {field}; credentials/query/fragment prohibited")
+        prism=d["prism"]
+        if prism["auth_mode"] not in {"pkcs12","pem"} or prism["signature_encoding"]!="hex":
+            raise ConfigError("PRiSM authentication must be pkcs12 or pem with hex signature encoding")
+        if prism["auth_mode"]=="pkcs12":
+            if not prism["client_pkcs12_file"] or not prism["root_ca_file"] or prism["client_certificate_file"] or prism["client_private_key_file"]:
+                raise ConfigError("PRiSM PKCS#12 mode requires bundle/root paths, not PEM keys")
+        elif not prism["client_certificate_file"] or not prism["client_private_key_file"] or prism["client_pkcs12_file"] or prism["client_pkcs12_password_file"] or prism["sub_ca_files"]:
+            raise ConfigError("PRiSM PEM mode requires the existing certificate chain and key")
         sodiacs=d["sodiacs"]
         if sodiacs["api_key_header"]!="X-API-KEY":
             raise ConfigError("SODIACS API key header must be X-API-KEY")
@@ -116,7 +157,9 @@ class Configuration:
                 raise ConfigError("Dashboard allowed origins must contain only scheme, host and optional port")
 
     def secret_path(self, section, key):
-        reference=self.data[section][key]
+        return self._secret_reference(section,key,self.data[section][key])
+
+    def _secret_reference(self, section, key, reference):
         if not reference: return None
         ref=Path(reference)
         secret_dir=("jenkins-secrets" if section=="jenkins" else "terminal-secrets" if section in {"development","customer","terminal_gateway"} else "secrets")
@@ -154,7 +197,7 @@ class Configuration:
             "mode":"simulation",
             "configuration_source": "example defaults" if self.path==EXAMPLE else "local JSON",
             "github": {k:d["github"][k] for k in ("account","repository","branch","user")},
-            "prism": {"api_base_url":d["prism"]["api_base_url"]},
+            "prism": {"api_base_url":d["prism"]["api_base_url"],"auth_mode":d["prism"]["auth_mode"]},
             "sodiacs": {k:d["sodiacs"][k] for k in ("scan_api_base_url","publish_api_base_url","customer_api_base_url","api_key_header")},
             "development": {k:d["development"][k] for k in ("host_label","ip","ssh_port","ssh_user","ssh_auth")},
             "customer": {k:d["customer"][k] for k in ("host_label","ip","ssh_port","ssh_user","ssh_auth")},

@@ -8,7 +8,13 @@
   "software_config_path": "/Platform/Project/Model/SoftwareConfig",
   "report_config_path": "/Platform/Project/Model/ReportConfig",
   "signature_encoding": "hex",
-  "client_certificate_file": "client.pem",
-  "client_private_key_file": "client-key.pem",
-  "ca_file": ""
+  "client_certificate_file": "",
+  "client_private_key_file": "",
+  "auth_mode": "pkcs12",
+  "client_pkcs12_file": "client.p12",
+  "client_pkcs12_password_file": "client.p12.password",
+  "root_ca_file": "root-ca.crt",
+  "sub_ca_files": [
+    "sub-ca.crt"
+  ]
 }

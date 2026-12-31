@@ -10,10 +10,24 @@
     "known_hosts_file": "secrets/github_known_hosts"
   },
   "prism": {
-    "api_base_url": "https://prism.example/api/v1",
-    "client_id": "your-prism-client-id",
-    "client_secret_file": "secrets/prism_client_secret",
-    "api_token_file": "secrets/prism_api_token"
+    "api_base_url": "https://prism.example.invalid",
+    "identity": {
+      "REPLACE_WITH_SYSTEM_ID_FIELD_FROM_YAML": "your-client-system-id",
+      "REPLACE_WITH_USER_ID_FIELD_FROM_YAML": "your-client-user-id",
+      "REPLACE_WITH_SITE_FIELD_FROM_YAML": "your-client-site"
+    },
+    "software_config_path": "/Platform/Project/Model/SoftwareConfig",
+    "report_config_path": "/Platform/Project/Model/ReportConfig",
+    "signature_encoding": "hex",
+    "client_certificate_file": "",
+    "client_private_key_file": "",
+    "auth_mode": "pkcs12",
+    "client_pkcs12_file": "secrets/prism-client.p12",
+    "client_pkcs12_password_file": "secrets/prism-p12-password",
+    "root_ca_file": "secrets/prism-root-ca.crt",
+    "sub_ca_files": [
+      "secrets/prism-sub-ca.crt"
+    ]
   },
   "sodiacs": {
     "scan_api_base_url": "https://your-vendor.sodiacs-staging.com/WebAPI",

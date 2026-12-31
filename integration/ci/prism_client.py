@@ -1,18 +1,18 @@
 """PRiSM signature-over-hash client; exact identity JSON names come from vendor YAML.
 
-Assumes client-certificate HTTPS (confirm enrollment/transport with PRiSM).
+Supports HTTPS mutual TLS with PKCS#12/PFX or existing PEM credentials.
 Hex signatures are parsed and retained, NOT cryptographically verified here.
 """
 from __future__ import annotations
 import json
 import os
 import pathlib
-import ssl
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPSHandler, Request, build_opener
 from sodiacs_client import APIError, NoRedirect, digest_value, require
+from prism_tls import pkcs12_context, pem_context
 
 MAX_RESPONSE = 4 * 1024 * 1024
 
@@ -33,51 +33,74 @@ def identity_fields(value):
             "Invalid or overlapping PRiSM identity fields")
     return dict(value)
 
-def credential_file(path, *, private=False):
-    require(valid_string(path,4096), "Missing PRiSM certificate/key path")
-    p=pathlib.Path(path).expanduser()
-    require(p.is_file() and not p.is_symlink(), "PRiSM credential file is missing or a symlink")
-    if private:
-        require(not (p.stat().st_mode & 0o077), "PRiSM private key file must be mode 0600 or 0400")
-    return str(p)
+PRISM_FIELDS={"api_base_url","identity","software_config_path","report_config_path","signature_encoding",
+              "auth_mode","client_pkcs12_file","client_pkcs12_password_file","root_ca_file","sub_ca_files",
+              "client_certificate_file","client_private_key_file"}
+LEGACY_PEM_FIELDS={"api_base_url","identity","software_config_path","report_config_path","signature_encoding",
+                   "client_certificate_file","client_private_key_file","ca_file"}
+PATH_FIELDS=("client_pkcs12_file","client_pkcs12_password_file","root_ca_file","client_certificate_file","client_private_key_file")
+
+def normalize_prism_settings(settings):
+    if isinstance(settings,dict) and set(settings)==LEGACY_PEM_FIELDS:
+        settings=dict(settings)
+        settings.update(auth_mode="pem",client_pkcs12_file="",client_pkcs12_password_file="",
+                        root_ca_file=settings.pop("ca_file"),sub_ca_files=[])
+    return settings
 
 def load_prism_settings():
-    """Optional separate local JSON. Existing dashboard JSON remains simulation-only."""
+    """Use a private standalone or runtime JSON; retain old PEM environment settings."""
     config_file=os.environ.get("PRISM_CONFIG_FILE")
     if not config_file:
         try:
             identity=json.loads(os.environ.get("PRISM_IDENTITY_JSON","null"))
+            subs=json.loads(os.environ.get("PRISM_SUB_CA_FILES_JSON","[]"))
         except ValueError:
-            raise APIError("PRISM_IDENTITY_JSON must use the exact YAML fields") from None
-        return {"api_base_url":os.environ.get("PRISM_BASE"),"identity":identity,
-                "software_config_path":os.environ.get("PRISM_SOFTWARE_CONFIG_PATH"),
-                "report_config_path":os.environ.get("PRISM_REPORT_CONFIG_PATH"),
-                "signature_encoding":os.environ.get("PRISM_SIGNATURE_ENCODING"),
-                "client_certificate_file":os.environ.get("PRISM_CLIENT_CERT_FILE"),
-                "client_private_key_file":os.environ.get("PRISM_CLIENT_KEY_FILE"),
-                "ca_file":os.environ.get("PRISM_CA_FILE")}
-    path=pathlib.Path(config_file).expanduser()
-    try:
-        require(path.is_file() and not path.is_symlink() and not(path.stat().st_mode & 0o077),
-                "PRiSM local config must be a private regular file (0600/0400)")
-        require(path.stat().st_size<=65536,"PRiSM config file too large")
-        settings=json.loads(path.read_text())
-    except (OSError,ValueError):
-        raise APIError("Cannot read PRiSM JSON config") from None
-    expected={"api_base_url","identity","software_config_path","report_config_path","signature_encoding",
-              "client_certificate_file","client_private_key_file","ca_file"}
-    require(isinstance(settings,dict) and set(settings)==expected,"PRiSM config fields must match the example")
-    for field in ("client_certificate_file","client_private_key_file","ca_file"):
-        value=settings[field]
-        if value:
+            raise APIError("PRISM_IDENTITY_JSON or PRISM_SUB_CA_FILES_JSON is invalid") from None
+        settings={"api_base_url":os.environ.get("PRISM_BASE"),"identity":identity,
+                  "software_config_path":os.environ.get("PRISM_SOFTWARE_CONFIG_PATH"),
+                  "report_config_path":os.environ.get("PRISM_REPORT_CONFIG_PATH"),
+                  "signature_encoding":os.environ.get("PRISM_SIGNATURE_ENCODING"),
+                  "auth_mode":os.environ.get("PRISM_AUTH_MODE") or "pem",
+                  "client_pkcs12_file":os.environ.get("PRISM_CLIENT_PKCS12_FILE") or "",
+                  "client_pkcs12_password_file":os.environ.get("PRISM_CLIENT_PKCS12_PASSWORD_FILE") or "",
+                  "root_ca_file":os.environ.get("PRISM_ROOT_CA_FILE") or os.environ.get("PRISM_CA_FILE") or "",
+                  "sub_ca_files":subs,
+                  "client_certificate_file":os.environ.get("PRISM_CLIENT_CERT_FILE") or "",
+                  "client_private_key_file":os.environ.get("PRISM_CLIENT_KEY_FILE") or ""}
+    else:
+        path=pathlib.Path(config_file).expanduser()
+        try:
+            require(path.is_file() and not path.is_symlink() and not(path.stat().st_mode & 0o077),
+                    "PRiSM local config must be a private regular file (0600/0400)")
+            require(path.stat().st_size<=262144,"PRiSM config file too large")
+            raw=json.loads(path.read_text())
+        except (OSError,ValueError):
+            raise APIError("Cannot read PRiSM JSON config") from None
+        require(isinstance(raw,dict),"Invalid PRiSM JSON config")
+        settings=normalize_prism_settings(raw.get("prism",raw))
+        require(isinstance(settings,dict) and set(settings)==PRISM_FIELDS,"PRiSM config fields must match the updated example")
+        def resolve(value):
             require(valid_string(value,4096),"Invalid credential file path")
             ref=pathlib.Path(value).expanduser()
-            settings[field]=str(ref if ref.is_absolute() else path.parent/ref)
+            return str(ref if ref.is_absolute() else path.parent/ref)
+        for field in PATH_FIELDS:
+            value=settings[field]
+            require(isinstance(value,str),"Invalid credential file path")
+            if value:
+                settings[field]=resolve(value)
+        subs=settings["sub_ca_files"]
+        require(isinstance(subs,list) and len(subs)<=32,"Invalid PRiSM sub-CA list")
+        settings["sub_ca_files"]=[resolve(value) for value in subs]
+    require(settings["auth_mode"] in {"pem","pkcs12"},"PRiSM auth_mode must be pem or pkcs12")
+    require(isinstance(settings["sub_ca_files"],list) and len(settings["sub_ca_files"])<=32 and
+            all(valid_string(p,4096) for p in settings["sub_ca_files"]),"Invalid PRiSM sub-CA list")
     return settings
 
 class Prism:
     def __init__(self, base, identity, *, cert_file=None, key_file=None, ca_file=None,
-                 key_password=None, encoding="hex", opener=None, trace=None):
+                 key_password=None, encoding="hex", opener=None, trace=None,
+                 auth_mode="pem", pkcs12_file=None, pkcs12_password_file=None,
+                 pkcs12_password=None, root_ca_file=None, sub_ca_files=()):
         try:
             p = urlsplit(base)
             require(p.scheme == "https" and p.hostname and not p.username and not p.password
@@ -90,18 +113,16 @@ class Prism:
         self.identity=identity_fields(identity)
         require(encoding=="hex", "Only confirmed hex signature encoding is supported")
         self.trace=trace or (lambda event: None)
+        require(auth_mode in {"pem","pkcs12"},"Invalid PRiSM authentication mode")
         if opener is None:
-            # Certificate CN/identity binding and the exact transport must be confirmed by vendor.
-            cert=credential_file(cert_file)
-            key=credential_file(key_file,private=True)
-            ca=credential_file(ca_file) if ca_file else None
-            try:
-                ctx=ssl.create_default_context(cafile=ca)
-                ctx.minimum_version=ssl.TLSVersion.TLSv1_2
-                # An empty password avoids an interactive password prompt.
-                ctx.load_cert_chain(cert,key,password=key_password or "")
-            except (ssl.SSLError,OSError,ValueError):
-                raise APIError("Unable to load PRiSM TLS certificate/key/CA; check enrollment and password") from None
+            if auth_mode=="pkcs12":
+                require(not cert_file and not key_file and not ca_file,"Do not mix PEM and PKCS#12 credentials")
+                ctx=pkcs12_context(pkcs12_file,password_file=pkcs12_password_file,password=pkcs12_password,
+                                   root_ca_file=root_ca_file,sub_ca_files=sub_ca_files)
+            else:
+                require(not pkcs12_file and not pkcs12_password_file and not sub_ca_files,
+                        "PEM mode uses its existing certificate chain PEM, not PKCS#12 or separate sub-CA files")
+                ctx=pem_context(cert_file,key_file,root_ca_file or ca_file,key_password)
             opener=build_opener(HTTPSHandler(context=ctx),NoRedirect())
         self.opener=opener
 
@@ -112,7 +133,12 @@ class Prism:
         return cls(settings.get("api_base_url"),settings.get("identity"),
                    cert_file=settings.get("client_certificate_file"),
                    key_file=settings.get("client_private_key_file"),
-                   ca_file=settings.get("ca_file"),
+                   auth_mode=settings.get("auth_mode","pem"),
+                   pkcs12_file=settings.get("client_pkcs12_file"),
+                   pkcs12_password_file=settings.get("client_pkcs12_password_file"),
+                   pkcs12_password=os.environ.get("PRISM_PKCS12_PASSWORD"),
+                   root_ca_file=settings.get("root_ca_file") or settings.get("ca_file"),
+                   sub_ca_files=settings.get("sub_ca_files",[]),
                    key_password=os.environ.get("PRISM_CLIENT_KEY_PASSWORD"),
                    trace=trace)
 
