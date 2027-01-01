@@ -19,6 +19,20 @@
    $("navJenkins").href=viewMode==="live"?"#live-release":"#jenkins";
    if(viewMode==="live"&&cfg)refreshLive();
  }
+ // Keep both views mounted. Switching presentations does not reload SSH
+ // iframes or create a second live polling loop.
+ function setPresentation(details){
+   $("executiveView").hidden=details;
+   $("technicalView").hidden=!details;
+   $("technicalControls").hidden=!details;
+   $("showDetails").setAttribute("aria-expanded",String(details));
+   $("showDetails").textContent=details?"Executive view":"Show details";
+   if(!details){
+     if(viewMode==="simulation")globalThis.ExecutiveJourney?.unavailable();
+     setView("live");globalThis.ExecutiveJourney?.draw();
+   }
+   globalThis.scrollTo?.(0,0);
+ }
  const safeStore=()=>{try{sessionStorage.setItem("manual-release",JSON.stringify({run,record,notice,retrieved,built,buildUrl}))}catch{}};
  const safeLoad=()=>{try{return JSON.parse(sessionStorage.getItem("manual-release"))}catch{return null}};
  function toast(text){$("toast").textContent=text;$("toast").classList.add("show");setTimeout(()=>$("toast").classList.remove("show"),3500)}
@@ -231,7 +245,7 @@
      link.textContent=path.split("/").pop();link.href=r.build_url+"artifact/"+path.split("/").map(encodeURIComponent).join("/");return link;
    }));
    if(!(r.artifacts||[]).length)$("liveReports").textContent="No reports archived yet.";
-   paintLiveProgress(r);renderPublication(r);
+   paintLiveProgress(r);renderPublication(r);globalThis.ExecutiveJourney?.build(r);
  }
  let livePollBusy=false;
  async function refreshLiveJob(){
@@ -247,12 +261,13 @@
      safeLink("liveJenkinsLink",cfg.jenkins.browser_url.replace(/\/$/,"")+"/job/secure-firmware-live-release/");
      safeLink("liveFullConsole",cfg.jenkins.browser_url.replace(/\/$/,"")+"/job/secure-firmware-live-release/");
      setLog("liveJenkinsConsole","Live Jenkins console unavailable.");showLiveApi();$("liveReports").textContent="No current report links.";
-     paintLiveProgress(null);renderPublication(null);
+     paintLiveProgress(null);renderPublication(null);globalThis.ExecutiveJourney?.unavailable();
    }finally{livePollBusy=false}
  }
  let listenerPollBusy=false;
  function clock(value){return Number.isFinite(value)?new Date(value*1000).toLocaleTimeString():"—"}
  function showListener(r){
+   globalThis.ExecutiveJourney?.listener(r);
    const labels={starting:"Starting",checking_jenkins:"Checking Jenkins",polling:"Polling",submitting:"Enqueuing",listening:"Listening",waiting_jenkins:"Jenkins unavailable",error:"Poll error",stopped:"Stopped",stale:"Status stale",unavailable:"Unavailable"};
    const label=labels[r.phase]||"Unavailable",good=["listening","polling","submitting"].includes(r.phase);
    badge("listenerBadge",label,good?"green":r.phase==="error"?"failed":"waiting");
@@ -278,7 +293,7 @@
  }
  async function refreshLive(){await Promise.all([refreshListener(),refreshLiveJob()])}
  async function init(){
-   setView("live");render();paintLiveProgress(null);
+   setPresentation(false);render();paintLiveProgress(null);
    try{
      cfg=await json("/api/config");
      const g=cfg.github,dev=cfg.development,customer=cfg.customer,base=cfg.terminal_gateway.browser_url;
@@ -307,8 +322,9 @@
        if(run)await refresh()
      }
      render();
-   }catch(e){toast("Configuration failed: "+e.message);badge("jenkinsBadge","Config unavailable","failed")}
+   }catch(e){toast("Configuration failed: "+e.message);badge("jenkinsBadge","Config unavailable","failed");globalThis.ExecutiveJourney?.unavailable()}
  }
+ $("showDetails").onclick=()=>setPresentation($("technicalView").hidden);
  $("modeLive").onclick=()=>setView("live");$("modeSimulation").onclick=()=>setView("simulation");$("refreshLive").onclick=refreshLive;
  $("pushedSha").addEventListener("input",render);$("retrievedSha").addEventListener("input",render);
  $("startJenkins").onclick=start;$("checkJenkins").onclick=check;$("refreshJenkins").onclick=refresh;$("resetTracking").onclick=reset;

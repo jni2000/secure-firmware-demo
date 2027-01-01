@@ -1,6 +1,6 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict'),path=require('path');
 const nodes=new Map(),storage=new Map();
-class N{constructor(){this.value="";this.textContent="";this.disabled=false;this.hidden=false;this.attributes={};this.className="";this.style={};this.classList={add(){},remove(){},toggle(){}};this.listeners={}}setAttribute(k,v){this.attributes[k]=v}append(){}appendChild(){}replaceChildren(){}addEventListener(k,f){this.listeners[k]=f}}
+class N{constructor(){this.value="";this.textContent="";this.disabled=false;this.hidden=false;this.attributes={};this.className="";this.style={};this.classList={add(){},remove(){},toggle(){}};this.listeners={}}getAttribute(k){return this.attributes[k]??null}setAttribute(k,v){this.attributes[k]=v}append(){}appendChild(){}replaceChildren(){}addEventListener(k,f){this.listeners[k]=f}}
 function getNode(id){if(!nodes.has(id))nodes.set(id,new N());return nodes.get(id)}
 const document={getElementById:getNode,createElement:()=>new N()};
 const sha="a".repeat(40);
@@ -16,9 +16,21 @@ const fetch=async(url,opts={})=>{
  throw Error("Unexpected API call: "+url)
 };
 const ctx=vm.createContext({document,fetch,console,confirm:()=>true,sessionStorage:{setItem(k,v){storage.set(k,v)},getItem(k){return storage.get(k)||null}},setTimeout:()=>1,clearTimeout(){},setInterval:()=>1});
+vm.runInContext(fs.readFileSync(path.join(__dirname,"../web/executive.js"),"utf8"),ctx);
 vm.runInContext(fs.readFileSync(path.join(__dirname,"../web/manual.js"),"utf8"),ctx);
 (async()=>{
  await new Promise(setImmediate);await new Promise(setImmediate);
+ assert.equal(getNode("executiveView").hidden,false);
+ assert.equal(getNode("technicalView").hidden,true);
+ assert.equal(getNode("technicalControls").hidden,true);
+ assert.equal(getNode("showDetails").attributes["aria-expanded"],"false");
+ assert.equal(getNode("execStatus").textContent,"Awaiting approval");
+ const devFrame=getNode("devFrame"),customerFrame=getNode("customerFrame");
+ getNode("showDetails").onclick();
+ assert.equal(getNode("executiveView").hidden,true);
+ assert.equal(getNode("technicalView").hidden,false);
+ assert.equal(getNode("technicalControls").hidden,false);
+ assert.equal(getNode("showDetails").attributes["aria-expanded"],"true");
  assert.equal(getNode("simulationOverview").hidden,true);
  assert.equal(getNode("liveOverview").hidden,false);
  assert.equal(getNode("modeLive").attributes["aria-pressed"],"true");
@@ -31,6 +43,9 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,"../web/manual.js"),"utf8"),
  assert.equal(getNode("customerFrame").src,"http://127.0.0.1:8090/terminal/customer");
  liveCompleted=true;await getNode("refreshLive").onclick();
  assert.equal(getNode("liveJobBadge").textContent,"Scan-only stop");
+ assert.equal(getNode("execStatus").textContent,"Scan complete");
+ assert.equal(getNode("execCount").textContent,"5 of 12 complete");
+ assert.equal(getNode("execStep6").attributes["data-state"],"blocked");
  assert.equal(getNode("liveProgressText").textContent,"3 of 9 stages");
  assert.equal(getNode("liveCustomerBadge").textContent,"Not published");
  await getNode("startJenkins").onclick();
@@ -60,6 +75,14 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,"../web/manual.js"),"utf8"),
  assert.equal(getNode("liveCustomerNotice").hidden,false);
  assert.equal(getNode("liveCustomerBadge").textContent,"Not published");
  assert.equal(getNode("liveProgressText").textContent,"3 of 9 stages");
+ getNode("showDetails").onclick();
+ assert.equal(getNode("executiveView").hidden,false);
+ assert.equal(getNode("technicalView").hidden,true);
+ assert.equal(getNode("devFrame"),devFrame);
+ assert.equal(getNode("customerFrame"),customerFrame);
+ assert.equal(devFrame.src,"http://127.0.0.1:8090/terminal/developer");
+ assert.equal(customerFrame.src,"http://127.0.0.1:8090/terminal/customer");
+ assert.equal(getNode("modeLive").attributes["aria-pressed"],"true");
  assert.equal(requests.some(x=>x.url.includes("download")||x.url.includes("build")&&x.url!=="/api/jenkins/start"),false);
  console.log("PASS: Live default, listener events, scan-only stop, isolated Simulation, both SSH profiles, manual acknowledgments; no auto Git/download/build.");
 })().catch(e=>{console.error(e);process.exit(1)});

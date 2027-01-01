@@ -1,7 +1,63 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="SODIACS secure software distribution dashboard"><title>PKI Center™: SODIACS® Software Security and Distribution</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="manual.css"><link rel="stylesheet" href="live-dashboard.css"></head>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="SODIACS secure software distribution dashboard"><title>PKI Center™: SODIACS® Software Security and Distribution</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="manual.css"><link rel="stylesheet" href="live-dashboard.css"><link rel="stylesheet" href="executive.css"></head>
 <body>
-<header class="topbar"><div class="brand"><div class="brand-logo"><img src="vistance-logo.webp" alt="Vistance Networks" width="2048" height="1600"></div><div><b class="brand-name">PKI Center™: SODIACS® Software Security and Distribution</b><small>Secure release workflow</small></div></div><div class="topright"><span class="demo-pill" id="viewBadge">Live · real SSH</span><div class="mode-switch" role="group" aria-label="Workflow view"><button id="modeLive" type="button" aria-pressed="true">Live</button><button id="modeSimulation" type="button" aria-pressed="false">Simulation</button></div><button id="configButton" class="secondary">Configuration</button></div></header>
-<div class="manual-layout">
+<header class="topbar"><div class="brand"><div class="brand-logo"><img src="vistance-logo.webp" alt="Vistance Networks" width="2048" height="1600"></div><div><b class="brand-name">PKI Center™: SODIACS® Software Security and Distribution</b><small>Secure release workflow</small></div></div><div class="topright"><div id="technicalControls" hidden><span class="demo-pill" id="viewBadge">Live · real SSH</span><div class="mode-switch" role="group" aria-label="Workflow view"><button id="modeLive" type="button" aria-pressed="true">Live</button><button id="modeSimulation" type="button" aria-pressed="false">Simulation</button></div><button id="configButton" class="secondary">Configuration</button></div><button id="showDetails" class="exec-details-button" type="button" aria-controls="technicalView" aria-expanded="false">Show details</button></div></header>
+<main id="executiveView" class="executive-view" aria-labelledby="execTitle">
+  <section class="exec-hero">
+    <div class="exec-hero-copy">
+      <div class="exec-live-label"><span id="execLiveDot" class="exec-live-dot" data-state="idle" aria-hidden="true"></span><span id="execConnection">Connecting to live pipeline</span></div>
+      <h1 id="execTitle">From code to trusted delivery.</h1>
+      <p>One secure journey from developer commit to customer-built software.</p>
+    </div>
+    <div class="exec-current" id="execCurrent" data-tone="idle" role="status" aria-live="polite" aria-atomic="true">
+      <span class="exec-current-label">Current release</span>
+      <strong id="execStatus">Connecting…</strong>
+      <span id="execMessage">Waiting for the live pipeline.</span>
+    </div>
+  </section>
+  <section class="exec-progress-panel" aria-label="Live release progress">
+    <div class="exec-progress-head"><div><h2>Secure Software Distribution Pipeline</h2><span id="execRelease">Awaiting a release</span></div><strong id="execCount">0 of 12 complete</strong></div>
+    <div id="execProgress" class="exec-progress-track" role="progressbar" aria-label="Completed release stages" aria-valuemin="0" aria-valuemax="12" aria-valuenow="0"><div id="execProgressFill"></div></div>
+  </section>
+  <ol id="execJourney" class="exec-journey" aria-label="Software release journey">
+    <li class="exec-phase" id="execPhase0" data-state="pending">
+      <header class="exec-phase-head"><span class="exec-phase-icon" aria-hidden="true">↗</span><div><h2>Develop &amp; upload</h2><span>GitHub → SODIACS</span></div></header>
+      <ol class="exec-steps">
+        <li id="execStep0" class="exec-step" data-state="pending"><span class="exec-node" id="execNode0" aria-hidden="true">·</span><div><h3>GitHub push</h3><span id="execState0">Pending</span></div></li>
+        <li id="execStep1" class="exec-step" data-state="pending"><span class="exec-node" id="execNode1" aria-hidden="true">·</span><div><h3>Retrieve exact source</h3><span id="execState1">Pending</span></div></li>
+        <li id="execStep2" class="exec-step" data-state="pending"><span class="exec-node" id="execNode2" aria-hidden="true">·</span><div><h3>Upload software</h3><span id="execState2">Pending</span></div></li>
+      </ol>
+    </li>
+    <li class="exec-phase" id="execPhase1" data-state="pending">
+      <header class="exec-phase-head"><span class="exec-phase-icon" aria-hidden="true">◎</span><div><h2>Assess &amp; approve</h2><span>SODIACS · Human review</span></div></header>
+      <ol class="exec-steps">
+        <li id="execStep3" class="exec-step" data-state="pending"><span class="exec-node" id="execNode3" aria-hidden="true">·</span><div><h3>Security scan</h3><span id="execState3">Pending</span></div></li>
+        <li id="execStep4" class="exec-step" data-state="pending"><span class="exec-node" id="execNode4" aria-hidden="true">·</span><div><h3>Retrieve scan reports</h3><span id="execState4">Pending</span></div></li>
+        <li id="execStep5" class="exec-step" data-state="pending"><span class="exec-node" id="execNode5" aria-hidden="true">·</span><div><h3>Review &amp; approve</h3><span id="execState5">Pending</span></div></li>
+      </ol>
+    </li>
+    <li class="exec-phase" id="execPhase2" data-state="pending">
+      <header class="exec-phase-head"><span class="exec-phase-icon" aria-hidden="true">✦</span><div><h2>Sign &amp; publish</h2><span>PRiSM → SODIACS</span></div></header>
+      <ol class="exec-steps">
+        <li id="execStep6" class="exec-step" data-state="pending"><span class="exec-node" id="execNode6" aria-hidden="true">·</span><div><h3>Sign software &amp; reports</h3><span id="execState6">Pending</span></div></li>
+        <li id="execStep7" class="exec-step" data-state="pending"><span class="exec-node" id="execNode7" aria-hidden="true">·</span><div><h3>Verify signatures</h3><span id="execState7">Pending</span></div></li>
+        <li id="execStep8" class="exec-step" data-state="pending"><span class="exec-node" id="execNode8" aria-hidden="true">·</span><div><h3>Publish software</h3><span id="execState8">Pending</span></div></li>
+      </ol>
+    </li>
+    <li class="exec-phase" id="execPhase3" data-state="pending">
+      <header class="exec-phase-head"><span class="exec-phase-icon" aria-hidden="true">↓</span><div><h2>Deliver &amp; build</h2><span>Software customer</span></div></header>
+      <ol class="exec-steps">
+        <li id="execStep9" class="exec-step" data-state="pending"><span class="exec-node" id="execNode9" aria-hidden="true">·</span><div><h3>Notify customer</h3><span id="execState9">Pending</span></div></li>
+        <li id="execStep10" class="exec-step" data-state="pending"><span class="exec-node" id="execNode10" aria-hidden="true">·</span><div><h3>Download software</h3><span id="execState10">Manual</span></div></li>
+        <li id="execStep11" class="exec-step" data-state="pending"><span class="exec-node" id="execNode11" aria-hidden="true">·</span><div><h3>Build software image</h3><span id="execState11">Manual</span></div></li>
+      </ol>
+    </li>
+  </ol>
+  <div class="exec-bottom">
+    <div class="exec-legend" aria-label="Stage status legend"><span><i data-state="complete"></i> Complete</span><span><i data-state="active"></i> In progress</span><span><i data-state="waiting"></i> Human action</span><span><i data-state="blocked"></i> Not ready / blocked</span><span><i data-state="failed"></i> Stopped</span><span><i data-state="pending"></i> Pending</span></div>
+    <span id="execUpdated">Live refresh every 5s</span>
+  </div>
+</main>
+<div id="technicalView" class="manual-layout" hidden>
 <aside class="manual-sidebar"><div class="navlabel">WORKSPACE</div>
 <a class="section-nav nav-overview" href="#overview">Overview</a>
 <a class="section-nav nav-developer" href="#developer">Developer</a>
@@ -67,4 +123,4 @@
 <footer class="mainfoot">SODIACS SOFTWARE DISTRIBUTION <span>Manual Git and builds · no automated SSH commands or customer download</span></footer>
 </main></div>
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="dialog"><div class="dialog-head"><div><h2 id="modalTitle">Configuration</h2><p>Read-only metadata; keys and tokens are not displayed.</p></div><button class="iconbtn" id="closeModal" aria-label="Close">✕</button></div><div id="modalBody"></div></div></div>
-<div id="toast" role="status"></div><script src="manual.js"></script></body></html>
+<div id="toast" role="status"></div><script src="executive.js"></script><script src="manual.js"></script></body></html>
