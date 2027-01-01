@@ -90,7 +90,7 @@
 <aside class="manual-sidebar"><div class="navlabel">WORKSPACE</div>
 <a class="section-nav nav-overview" href="#overview">Overview</a>
 <a class="section-nav nav-monitoring" href="#workflow-monitoring">Workflow monitoring</a>
-<div class="section-nav-children"><a id="navGitHub" href="#live-github">GitHub + listener</a><a id="navJenkins" href="#live-release">Jenkins + API activity</a></div>
+<div class="section-nav-children"><a id="navJenkins" href="#live-release">Jenkins + API activity</a><a id="navGitHub" href="#live-github">GitHub + listener</a></div>
 <a class="section-nav nav-developer" href="#developer">Developer</a>
 <a class="section-nav nav-customer" href="#customer">Customer</a>
 <div class="sidefoot">Git and build actions are manual.<br>No example source is generated.</div></aside>
@@ -115,6 +115,16 @@
 <div class="metrics" role="group" aria-labelledby="simulation-status-monitoring-heading"><section class="metric"><div class="metric-top">Jenkins pipeline</div><div class="metric-value" id="pipelineMetric">Not started</div><div class="metric-sub" id="pipelineMetricSub">Waiting for a manual Git push</div></section><section class="metric"><div class="metric-top">Release commit</div><div class="metric-value mono" id="commitMetric">—</div><div class="metric-sub" id="repoMetric">Loading configuration</div></section><section class="metric"><div class="metric-top">Publication</div><div class="metric-value" id="publishMetric">Pending</div><div class="metric-sub">Vendor operations simulated</div></section><section class="metric"><div class="metric-top">Customer build</div><div class="metric-value" id="buildMetric">Pending</div><div class="metric-sub">Manually reported</div></section></div></div></section>
 <section id="workflow-monitoring" class="dashboard-section dashboard-monitoring" aria-labelledby="monitoring-heading">
 <header class="dashboard-section-heading"><h2 id="monitoring-heading">Workflow monitoring</h2></header>
+<div id="live-release" class="gridpanels live-grid">
+  <section class="panel"><div class="panel-heading"><div class="panel-title"><span class="windowicon jicon">J</span><div><h2>Jenkins controller — live</h2><div class="muted">secure-firmware-live-release</div></div></div><span class="pill neutral" id="liveJobBadge">Checking</span></div>
+  <div class="subheader"><span id="liveJobRef" class="muted">Waiting for a successful GitHub push</span><a class="textbtn" id="liveBuildGithubLink" target="_blank" rel="noopener" hidden>GitHub run ↗</a><a class="textbtn" id="liveJenkinsLink" target="_blank" rel="noopener">Live Jenkins build ↗</a></div>
+  <div class="terminal-help" id="liveJobStage" aria-live="polite">Waiting for the live job.</div>
+  <pre id="liveJenkinsConsole" class="live-console">No live build events yet.</pre>
+  <div class="panel-footer"><span class="muted">Sanitized stage and API events</span><a class="textbtn" id="liveFullConsole" target="_blank" rel="noopener">Full Jenkins console ↗</a></div></section>
+  <section class="panel"><div class="panel-heading"><div class="panel-title"><span class="windowicon apiicon">↔</span><div><h2>API activity — live</h2><div class="muted">Actual SODIACS and PRiSM responses</div></div></div><span id="liveApiCount" class="pill neutral">0 calls</span></div>
+  <div id="liveApiLog" class="live-api-table"><div class="empty">No real vendor calls yet.</div></div>
+  <div class="panel-footer live-report-footer"><span class="muted">Archived evidence</span><div id="liveReports" tabindex="-1">No reports archived yet.</div></div></section>
+</div>
 <section id="live-github" class="panel">
   <div class="panel-heading"><div class="panel-title"><span class="windowicon ghicon">⑂</span><div><h2>GitHub &amp; listener</h2><div class="muted" id="liveGitHubRepo">jni2000/stm32-mw-mcuboot · main</div></div></div><span class="pill neutral" id="listenerBadge">Checking</span></div>
   <div class="subheader"><span id="listenerLastPoll" class="muted">Last GitHub poll: —</span><a class="textbtn" id="liveRepoLink" target="_blank" rel="noopener">GitHub repository ↗</a><a class="textbtn" id="liveGithubLink" target="_blank" rel="noopener">GitHub Actions ↗</a></div>
@@ -127,16 +137,6 @@
   </div>
   <details class="listener-details" open><summary>Listener events</summary><pre id="listenerLog" class="live-console listener-console">Waiting for the listener status snapshot…</pre></details>
 </section>
-<div id="live-release" class="gridpanels live-grid">
-  <section class="panel"><div class="panel-heading"><div class="panel-title"><span class="windowicon jicon">J</span><div><h2>Jenkins controller — live</h2><div class="muted">secure-firmware-live-release</div></div></div><span class="pill neutral" id="liveJobBadge">Checking</span></div>
-  <div class="subheader"><span id="liveJobRef" class="muted">Waiting for a successful GitHub push</span><a class="textbtn" id="liveBuildGithubLink" target="_blank" rel="noopener" hidden>GitHub run ↗</a><a class="textbtn" id="liveJenkinsLink" target="_blank" rel="noopener">Live Jenkins build ↗</a></div>
-  <div class="terminal-help" id="liveJobStage" aria-live="polite">Waiting for the live job.</div>
-  <pre id="liveJenkinsConsole" class="live-console">No live build events yet.</pre>
-  <div class="panel-footer"><span class="muted">Sanitized stage and API events</span><a class="textbtn" id="liveFullConsole" target="_blank" rel="noopener">Full Jenkins console ↗</a></div></section>
-  <section class="panel"><div class="panel-heading"><div class="panel-title"><span class="windowicon apiicon">↔</span><div><h2>API activity — live</h2><div class="muted">Actual SODIACS and PRiSM responses</div></div></div><span id="liveApiCount" class="pill neutral">0 calls</span></div>
-  <div id="liveApiLog" class="live-api-table"><div class="empty">No real vendor calls yet.</div></div>
-  <div class="panel-footer live-report-footer"><span class="muted">Archived evidence</span><div id="liveReports" tabindex="-1">No reports archived yet.</div></div></section>
-</div>
 <section id="github" class="panel" hidden><div class="panel-heading"><div class="panel-title"><span class="windowicon ghicon">⑂</span><div><h2>Manual push confirmation — simulation only</h2><div class="muted" id="repoInfo">Configured repository and branch</div></div></div><a class="textbtn" id="repoLink" target="_blank" rel="noopener">Open GitHub repository ↗</a></div><div class="manual-form"><div class="field"><label for="pushedSha">Full SHA of the manually pushed commit</label><input id="pushedSha" placeholder="40 lowercase hexadecimal characters" maxlength="40" spellcheck="false"><small>After you push successfully, copy the result of git rev-parse HEAD from the developer terminal. This is an operator-reported commit, not a verified GitHub event.</small></div><div class="field"><label for="scenario">Demo scenario</label><select id="scenario"><option value="normal">Successful release</option><option value="high">High severity finding</option><option value="api-error">Scan API error</option></select></div><button class="primary" id="startJenkins" disabled>Start Jenkins scan demo</button></div></section>
 <div id="simulationPipeline" class="gridpanels" hidden>
 <section id="jenkins" class="panel"><div class="panel-heading"><div class="panel-title"><span class="windowicon jicon">J</span><div><h2>Jenkins controller — simulation</h2><div class="muted" id="jenkinsJob">Local demo job</div></div></div><span class="pill neutral" id="jenkinsBadge">Disconnected</span></div><div class="subheader"><span id="jenkinsRunRef" class="muted">No active build</span><a class="textbtn" id="jenkinsOpen" target="_blank" rel="noopener">Open Jenkins ↗</a></div><pre id="jenkinsConsole" class="jenkins-log manual-console">Waiting for configured Jenkins.</pre><div class="panel-footer"><button class="textbtn" id="checkJenkins">Check connection</button><button class="textbtn" id="refreshJenkins">Refresh build</button></div></section>

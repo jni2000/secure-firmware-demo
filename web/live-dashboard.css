@@ -10,14 +10,15 @@
 #liveStages .stage-circle{font-weight:700}
 #liveStages .stage.failed .stage-circle{background:#b91c1c;color:#fff;border-color:#b91c1c}
 #liveStages .stage.blocked .stage-circle{background:#a16207;color:#fff;border-color:#a16207}
-.listener-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;padding:12px 18px}
-.listener-stats>div{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0;border:1px solid rgba(126,139,160,.25);border-radius:8px;padding:10px}
+.listener-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;padding:6px 18px}
+.listener-stats>div{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;border:1px solid rgba(126,139,160,.25);border-radius:8px;padding:6px 10px}
 .listener-stats small{font-size:11px;opacity:.75}
 .listener-stats strong{font-size:16px}
-.listener-details{padding:0 18px 16px}
-.listener-details summary{cursor:pointer;font-size:13px;font-weight:600;margin:5px 0 10px}
+.listener-details{padding:0 18px 9px}
+.listener-details summary{cursor:pointer;font-size:13px;font-weight:600;margin:3px 0 5px}
 .live-console{background:#111827;color:#dbe7f3;border-radius:8px;padding:14px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;height:300px;overflow:auto;margin:10px 16px}
-.listener-console{height:190px;margin:0}
+/* Compact the listener only; keep the full event history scrollable. */
+.listener-console{height:88px;margin:0;padding:10px 14px;overflow:auto}
 .live-grid{align-items:start}
 .live-grid .panel{min-width:0}
 .live-api-table{height:300px;overflow:auto;margin:10px 16px;border:1px solid rgba(126,139,160,.26);border-radius:8px}
