@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 WEB = Path(__file__).resolve().parent / "web"
 VERSION = "2.2.0-live-dashboard"
 from local_config import Configuration, ConfigError
-from jenkins_api import JenkinsBridge, BridgeError
+from jenkins_api import JenkinsBridge, BridgeError, EvidenceError
 from urllib.parse import parse_qs
 
 def listener_status(path=None, now=None):
@@ -87,12 +87,13 @@ class DemoHandler(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         # All assets are local. Inline styles are required by the dashboard,
-        # but inline scripts, embedding and all cross-origin traffic are blocked.
+        # but inline scripts and external connections are blocked. Frames are limited
+        # to the terminal gateway and local PDF preview blobs.
         terminal_origin = self.server.config.data["terminal_gateway"]["browser_url"]
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
                          "img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; "
-                         "base-uri 'none'; form-action 'self'; frame-ancestors 'none'; frame-src 'self' " + terminal_origin)
+                         "base-uri 'none'; form-action 'self'; frame-ancestors 'none'; frame-src 'self' blob: " + terminal_origin)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "DENY")
@@ -128,11 +129,41 @@ class DemoHandler(SimpleHTTPRequestHandler):
             return False
 
     def _error(self, exc):
-        if isinstance(exc, (ConfigError, BridgeError)):
+        if isinstance(exc,EvidenceError):
+            self._json({"error":str(exc)},exc.status)
+        elif isinstance(exc, (ConfigError, BridgeError)):
             self._json({"error": str(exc)}, 502)
         else:
             # Never forward secrets, request headers, response bodies, or raw exception details.
             self._json({"error": "Local controller operation failed; check configuration and logs"}, 502)
+
+    def _live_evidence(self, query):
+        # Local same-origin read only. Cross-site or cross-origin browser
+        # requests are rejected; no CORS headers or credential exposure.
+        if self.headers.get("Sec-Fetch-Site") not in (None,"same-origin","none"):
+            self._json({"error":"Local origin required"},403)
+            return
+        try:
+            params=parse_qs(query,keep_blank_values=True,max_num_fields=4)
+            if set(params)!={"build","path"} or any(len(v)!=1 for v in params.values()):
+                raise ValueError()
+        except ValueError:
+            self._json({"error":"Specify one live build and one evidence file"},400)
+            return
+        try:
+            name,mime,raw=self.server.bridge.live_evidence(params["build"][0],params["path"][0])
+        except Exception as exc:
+            self._error(exc)
+            return
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type",mime+("; charset=utf-8" if mime=="application/json" else ""))
+        # Direct navigation downloads rather than embedding arbitrary upstream
+        # content. The modal fetches these validated bytes and previews them.
+        self.send_header("Content-Disposition",f'attachment; filename="{name}"')
+        self.send_header("Content-Length",str(len(raw)))
+        self.end_headers()
+        try: self.wfile.write(raw)
+        except (BrokenPipeError,ConnectionResetError): pass
 
     def do_GET(self):
         if not self._allowed_host():
@@ -151,6 +182,8 @@ class DemoHandler(SimpleHTTPRequestHandler):
         elif p.path == "/api/jenkins/live-status":
             try: self._json(self.server.bridge.live_status())
             except Exception as exc: self._error(exc)
+        elif p.path == "/api/jenkins/live-evidence":
+            self._live_evidence(p.query)
         elif p.path == "/api/jenkins/status":
             try: self._json(self.server.bridge.status(parse_qs(p.query).get("id",[""])[0]))
             except Exception as exc: self._error(exc)

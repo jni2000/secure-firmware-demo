@@ -240,11 +240,7 @@
    if(r.github_run_id)safeLink("liveBuildGithubLink","https://github.com/jni2000/stm32-mw-mcuboot/actions/runs/"+r.github_run_id);
    setLog("liveJenkinsConsole",r.console||"Waiting for trusted Jenkins stage markers…");
    showLiveApi(r.events||[],r.event_count??(r.events||[]).length);
-   $("liveReports").replaceChildren(...(r.artifacts||[]).map(path=>{
-     const link=document.createElement("a");link.className="textbtn";link.target="_blank";link.rel="noopener";
-     link.textContent=path.split("/").pop();link.href=r.build_url+"artifact/"+path.split("/").map(encodeURIComponent).join("/");return link;
-   }));
-   if(!(r.artifacts||[]).length)$("liveReports").textContent="No reports archived yet.";
+   globalThis.EvidenceViewer.render(r);
    paintLiveProgress(r);renderPublication(r);globalThis.ExecutiveJourney?.build(r);
  }
  let livePollBusy=false;
@@ -260,7 +256,7 @@
      $("liveBuildGithubLink").hidden=true;
      safeLink("liveJenkinsLink",cfg.jenkins.browser_url.replace(/\/$/,"")+"/job/secure-firmware-live-release/");
      safeLink("liveFullConsole",cfg.jenkins.browser_url.replace(/\/$/,"")+"/job/secure-firmware-live-release/");
-     setLog("liveJenkinsConsole","Live Jenkins console unavailable.");showLiveApi();$("liveReports").textContent="No current report links.";
+     setLog("liveJenkinsConsole","Live Jenkins console unavailable.");showLiveApi();globalThis.EvidenceViewer.clear("No current report links.");
      paintLiveProgress(null);renderPublication(null);globalThis.ExecutiveJourney?.unavailable();
    }finally{livePollBusy=false}
  }

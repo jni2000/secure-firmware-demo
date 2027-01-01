@@ -30,7 +30,58 @@
 .live-api-row .api-pending{color:#b7791f}
 .live-report-footer{display:flex;align-items:flex-start;flex-direction:column;gap:8px}
 #liveReports{display:flex;gap:6px;flex-wrap:wrap;font-size:12px;align-items:center}
-#liveReports a{border:1px solid rgba(126,139,160,.25);border-radius:6px;padding:5px 8px}
+#liveReports .evidence-link{
+  border:1px solid rgba(126,139,160,.35);border-radius:6px;padding:5px 8px;
+  color:#164ccc;background:#f5f8ff;font:inherit;font-weight:600;cursor:pointer;text-align:left;
+}
+#liveReports .evidence-link:hover{background:#e1ecff;border-color:#7ca5f1}
+#liveReports .evidence-link:focus-visible,.evidence-dialog :focus-visible{outline:2px solid #2563eb;outline-offset:3px}
+/* Native modal keeps the details dashboard and both SSH frames mounted. */
+.evidence-dialog{
+  width:min(1100px,calc(100vw - 40px));max-width:none;
+  height:min(820px,calc(100vh - 40px));max-height:none;
+  height:min(820px,calc(100dvh - 40px));margin:auto;padding:0;
+  box-sizing:border-box;overflow:hidden;background:#fff;color:#172b4d;
+  border:1px solid #c9d6e8;border-radius:14px;box-shadow:0 20px 70px #07152b66;
+}
+.evidence-dialog[open]{display:flex;flex-direction:column}
+.evidence-dialog::backdrop{background:rgba(5,16,36,.72)}
+.evidence-dialog-head{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  flex:none;padding:16px 21px;background:#0c224b;color:#fff;
+}
+.evidence-dialog-title{min-width:0}
+.evidence-dialog-title h2{margin:0;color:#fff;font-size:19px;line-height:1.35;overflow-wrap:anywhere}
+.evidence-dialog-title p{margin:4px 0 0;color:#cbdaf0;font-size:12px}
+.evidence-close{
+  flex:none;width:36px;height:36px;display:grid;place-items:center;
+  border:1px solid #ffffff50;border-radius:7px;background:#ffffff15;color:#fff;
+  font:inherit;font-size:19px;cursor:pointer;
+}
+.evidence-toolbar{
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;
+  flex:none;padding:11px 20px;background:#f0f5fc;border-bottom:1px solid #d9e3ef;font-size:13px;color:#334e70;
+}
+#evidenceStatus{min-width:0;overflow-wrap:anywhere;flex:1 1 200px}
+#evidenceStatus[data-error="true"]{color:#b42318;font-weight:650}
+.evidence-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.evidence-action{
+  display:inline-block;border:1px solid #c8d6eb;border-radius:7px;padding:7px 10px;
+  color:#164ccc;background:#fff;font-size:12px;font-weight:650;text-decoration:none;
+}
+.evidence-action:hover{background:#eaf2ff}
+.evidence-body{flex:1;min-height:0;min-width:0;overflow:hidden;background:#f7f9fc}
+.evidence-json{
+  box-sizing:border-box;width:100%;height:100%;margin:0;padding:18px 21px;
+  color:#203651;background:#f7f9fc;overflow:auto;white-space:pre;
+  font:12px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;
+}
+.evidence-pdf{display:block;width:100%;height:100%;border:0;background:#e8edf4}
+@media(max-width:600px){
+  .evidence-dialog{width:calc(100vw - 16px);height:calc(100vh - 16px);height:calc(100dvh - 16px);border-radius:9px}
+  .evidence-dialog-head,.evidence-toolbar{padding:12px}
+  .evidence-json{padding:12px;font-size:11px}
+}
 #liveJobRef{overflow-wrap:anywhere;min-width:0}
 @media(max-width:800px){.listener-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.live-grid{grid-template-columns:1fr}.mode-switch button{padding:6px 8px}.topright{flex-wrap:wrap}}
 

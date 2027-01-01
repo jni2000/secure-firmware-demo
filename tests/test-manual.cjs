@@ -17,6 +17,7 @@ const fetch=async(url,opts={})=>{
 };
 const ctx=vm.createContext({document,fetch,console,confirm:()=>true,sessionStorage:{setItem(k,v){storage.set(k,v)},getItem(k){return storage.get(k)||null}},setTimeout:()=>1,clearTimeout(){},setInterval:()=>1});
 vm.runInContext(fs.readFileSync(path.join(__dirname,"../web/executive.js"),"utf8"),ctx);
+vm.runInContext(fs.readFileSync(path.join(__dirname,"../web/evidence-viewer.js"),"utf8"),ctx);
 vm.runInContext(fs.readFileSync(path.join(__dirname,"../web/manual.js"),"utf8"),ctx);
 (async()=>{
  await new Promise(setImmediate);await new Promise(setImmediate);

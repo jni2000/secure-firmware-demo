@@ -135,7 +135,7 @@
   <div class="panel-footer"><span class="muted">Sanitized stage and API events</span><a class="textbtn" id="liveFullConsole" target="_blank" rel="noopener">Full Jenkins console ↗</a></div></section>
   <section class="panel"><div class="panel-heading"><div class="panel-title"><span class="windowicon apiicon">↔</span><div><h2>API activity — live</h2><div class="muted">Actual SODIACS and PRiSM responses</div></div></div><span id="liveApiCount" class="pill neutral">0 calls</span></div>
   <div id="liveApiLog" class="live-api-table"><div class="empty">No real vendor calls yet.</div></div>
-  <div class="panel-footer live-report-footer"><span class="muted">Archived evidence</span><div id="liveReports">No reports archived yet.</div></div></section>
+  <div class="panel-footer live-report-footer"><span class="muted">Archived evidence</span><div id="liveReports" tabindex="-1">No reports archived yet.</div></div></section>
 </div>
 <section id="github" class="panel" hidden><div class="panel-heading"><div class="panel-title"><span class="windowicon ghicon">⑂</span><div><h2>Manual push confirmation — simulation only</h2><div class="muted" id="repoInfo">Configured repository and branch</div></div></div><a class="textbtn" id="repoLink" target="_blank" rel="noopener">Open GitHub repository ↗</a></div><div class="manual-form"><div class="field"><label for="pushedSha">Full SHA of the manually pushed commit</label><input id="pushedSha" placeholder="40 lowercase hexadecimal characters" maxlength="40" spellcheck="false"><small>After you push successfully, copy the result of git rev-parse HEAD from the developer terminal. This is an operator-reported commit, not a verified GitHub event.</small></div><div class="field"><label for="scenario">Demo scenario</label><select id="scenario"><option value="normal">Successful release</option><option value="high">High severity finding</option><option value="api-error">Scan API error</option></select></div><button class="primary" id="startJenkins" disabled>Start Jenkins scan demo</button></div></section>
 <div id="simulationPipeline" class="gridpanels" hidden>
@@ -156,4 +156,21 @@
 <footer class="mainfoot">SODIACS SOFTWARE DISTRIBUTION <span>Manual Git and builds · no automated SSH commands or customer download</span></footer>
 </main></div>
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="dialog"><div class="dialog-head"><div><h2 id="modalTitle">Configuration</h2><p>Read-only metadata; keys and tokens are not displayed.</p></div><button class="iconbtn" id="closeModal" aria-label="Close">✕</button></div><div id="modalBody"></div></div></div>
-<div id="toast" role="status"></div><script src="executive.js"></script><script src="manual.js"></script></body></html>
+<dialog id="evidenceModal" class="evidence-dialog" aria-labelledby="evidenceTitle" aria-describedby="evidenceMeta">
+  <header class="evidence-dialog-head">
+    <div class="evidence-dialog-title"><h2 id="evidenceTitle">Archived evidence</h2><p id="evidenceMeta"></p></div>
+    <button id="closeEvidence" class="evidence-close" type="button" aria-label="Close evidence preview" autofocus>✕</button>
+  </header>
+  <div class="evidence-toolbar">
+    <span id="evidenceStatus" role="status" aria-live="polite">Loading archived evidence…</span>
+    <div class="evidence-actions">
+      <a id="evidenceDownload" class="evidence-action" download hidden>Download report</a>
+      <a id="evidenceOriginal" class="evidence-action" target="_blank" rel="noopener noreferrer" hidden>Open original in Jenkins ↗</a>
+    </div>
+  </div>
+  <div id="evidenceBody" class="evidence-body">
+    <pre id="evidenceJson" class="evidence-json" hidden></pre>
+    <iframe id="evidencePdf" class="evidence-pdf" title="PDF evidence preview" hidden></iframe>
+  </div>
+</dialog>
+<div id="toast" role="status"></div><script src="executive.js"></script><script src="evidence-viewer.js"></script><script src="manual.js"></script></body></html>

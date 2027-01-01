@@ -12,6 +12,33 @@ from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Requ
 
 class BridgeError(RuntimeError): pass
 
+class EvidenceError(BridgeError):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status=status
+
+# One allowlist for both the live status links and the artifact reader. The
+# browser cannot pass a host, arbitrary Jenkins job, URL or filesystem path.
+LIVE_JOB="/job/secure-firmware-live-release"
+LIVE_EVIDENCE_PATHS=frozenset({
+    "source/evidence/scan-report.json", "source/evidence/vulns.json",
+    "source/evidence/vulns.pdf", "source/evidence/sbom.json",
+    "source/evidence/vex.json", "source/evidence/scan-detail.json",
+    "source/evidence/scan-summary.json", "source/evidence/upload-file.json",
+    "source/signing/signatures.json",
+})
+EVIDENCE_JSON_LIMIT=16*1024*1024
+EVIDENCE_PDF_LIMIT=32*1024*1024
+
+def evidence_paths(data):
+    items=data.get("artifacts",[]) if isinstance(data,dict) else []
+    if not isinstance(items,list): return []
+    return list(dict.fromkeys(
+        item["relativePath"] for item in items
+        if isinstance(item,dict) and isinstance(item.get("relativePath"),str)
+        and item["relativePath"] in LIVE_EVIDENCE_PATHS
+    ))
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise BridgeError("Jenkins returned a redirect; check API URL, permissions and token")
@@ -27,14 +54,14 @@ class JenkinsBridge:
         self.runs={}
         self.active=None
 
-    def _request(self,path,method="GET",data=None,limit=1_048_576):
+    def _request(self,path,method="GET",data=None,limit=1_048_576,accept="application/json, text/plain"):
         if not self.settings["enabled"]:
             raise BridgeError("Local Jenkins connection is disabled")
         token=self.config.jenkins_token()
         auth=base64.b64encode((self.settings["user"]+":"+token).encode()).decode()
         body=urlencode(data).encode() if data is not None else None
         req=Request(self.base+path,data=body,method=method,headers={
-            "Authorization":"Basic "+auth,"Accept":"application/json, text/plain",
+            "Authorization":"Basic "+auth,"Accept":accept,
             "Content-Type":"application/x-www-form-urlencoded"})
         try:
             with self.opener.open(req,timeout=8) as resp:
@@ -57,7 +84,7 @@ class JenkinsBridge:
 
     def live_status(self):
         """Read only the fixed live job. Never return raw logs or parameters."""
-        job="/job/secure-firmware-live-release"
+        job=LIVE_JOB
         data=self._json(job+"/lastBuild/api/json?tree=number,building,result,actions[parameters[name,value]],artifacts[relativePath]")
         number=data.get("number")
         if type(number) is not int or number<=0:
@@ -147,14 +174,7 @@ class JenkinsBridge:
                 if event_time: entry["time"]=event_time
                 events.append(entry)
                 console.append(prefix+"["+api+"] "+entry["method"]+" "+entry["path"]+" → "+str(entry["status"]))
-        names={"scan-report.json","vulns.json","vulns.pdf","sbom.json","vex.json","scan-detail.json","scan-summary.json","upload-file.json"}
-        artifacts=[]
-        for artifact in data.get("artifacts",[]):
-            path=artifact.get("relativePath","")
-            if path.startswith("source/evidence/") and path.split("/")[-1] in names and path.count("/")==2:
-                artifacts.append(path)
-            elif path=="source/signing/signatures.json":
-                artifacts.append(path)
+        artifacts=evidence_paths(data)
         # Browser URL, not container-internal host; no access tokens or raw logs.
         url=self.settings["browser_url"].rstrip("/")+job+"/"+str(number)+"/"
         result=data.get("result")
@@ -175,6 +195,43 @@ class JenkinsBridge:
                 # customer release from scan, signing, a synthetic marker or SUCCESS.
                 "publication_status":"blocked" if stage=="PUBLICATION_BLOCKED" else "not_published",
                 "notification_ready":False}
+
+    def live_evidence(self, build, path):
+        """Read one archived JSON/PDF belonging to an exact live job build.
+
+        All credentials stay in the existing server-side Jenkins bridge.
+        Revalidate membership against the selected build before requesting
+        artifact bytes, and reject HTML, redirects and over-limit responses.
+        """
+        if not isinstance(build,str) or re.fullmatch(r"[1-9][0-9]{0,9}",build) is None or int(build)>2_147_483_647:
+            raise EvidenceError("Invalid live build number")
+        if not isinstance(path,str) or path not in LIVE_EVIDENCE_PATHS:
+            raise EvidenceError("This evidence file is not available for preview",404)
+        job=LIVE_JOB+"/"+build
+        data=self._json(job+"/api/json?tree=number,artifacts[relativePath]")
+        if not isinstance(data,dict) or type(data.get("number")) is not int or data["number"]!=int(build):
+            raise EvidenceError("The selected live build is unavailable",404)
+        if path not in evidence_paths(data):
+            raise EvidenceError("This evidence file is not archived in the selected build",404)
+        is_pdf=path.endswith(".pdf")
+        mime="application/pdf" if is_pdf else "application/json"
+        limit=EVIDENCE_PDF_LIMIT if is_pdf else EVIDENCE_JSON_LIMIT
+        try:
+            code,_,raw=self._request(job+"/artifact/"+path,limit=limit,accept=mime)
+        except BridgeError as exc:
+            if str(exc)=="Jenkins response exceeded size limit":
+                raise EvidenceError("Evidence exceeds the local preview size limit; use the Jenkins original",413) from None
+            raise
+        if code!=200 or not raw:
+            raise EvidenceError("Jenkins did not return archived evidence",502)
+        if is_pdf:
+            if not raw.startswith(b"%PDF-"):
+                raise EvidenceError("Jenkins did not return a PDF report",502)
+        else:
+            try: json.loads(raw.decode("utf-8-sig"))
+            except (ValueError,UnicodeError,RecursionError):
+                raise EvidenceError("Jenkins did not return a valid UTF-8 JSON report",502) from None
+        return path.rsplit("/",1)[-1],mime,raw
 
     def start(self,scenario,commit_sha):
         if not isinstance(commit_sha,str) or not re.fullmatch(r'[0-9a-f]{40}',commit_sha):
