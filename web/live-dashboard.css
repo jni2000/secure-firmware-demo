@@ -34,35 +34,47 @@
 #liveJobRef{overflow-wrap:anywhere;min-width:0}
 @media(max-width:800px){.listener-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.live-grid{grid-template-columns:1fr}.mode-switch button{padding:6px 8px}.topright{flex-wrap:wrap}}
 
-/* Four workflow zones: colored framing, neutral inner panels, unchanged terminals. */
+/* Vistance branding and four distinct, solid workflow backgrounds. Inner panels and terminals remain unchanged. */
 .topbar{height:auto;min-height:64px;gap:12px;flex-wrap:wrap}
 .topbar .brand{flex:1 1 460px;min-width:0;max-width:100%}
-.topbar .brand>div:last-child{min-width:0}
+.topbar .brand>div:last-child{min-width:0;flex:1 1 0}
+.topbar .brand-logo{
+  display:flex;align-items:center;justify-content:center;
+  flex:0 0 auto;width:116px;height:88px;padding:4px;box-sizing:border-box;
+  border-radius:6px;background:#fff;
+}
+.topbar .brand-logo img{display:block;width:100%;height:100%;object-fit:contain}
 .topbar .brand .brand-name{font-size:clamp(13px,1.2vw,19px);line-height:1.3;white-space:normal;overflow-wrap:anywhere;display:block}
 .topbar .topright{flex-shrink:0;max-width:100%;flex-wrap:wrap}
 .dashboard-section{
   --section-tone:37,99,235;
+  --section-bg:#dbeafe;--section-header:#b9d6fc;--section-text:#173e77;
   display:grid;gap:14px;min-width:0;
   border:1px solid rgba(var(--section-tone),.34);
   border-left:4px solid rgb(var(--section-tone));
   border-radius:14px;padding:clamp(12px,1.5vw,22px);
-  background:linear-gradient(140deg,rgba(var(--section-tone),.13),rgba(var(--section-tone),.035) 72%);
-  scroll-margin-top:96px;
+  background:var(--section-bg);
+  scroll-margin-top:124px;
 }
-.dashboard-overview{--section-tone:37,99,235}
-.dashboard-developer{--section-tone:13,148,136}
-.dashboard-monitoring{--section-tone:124,58,237}
-.dashboard-customer{--section-tone:180,83,9}
+.dashboard-overview{--section-tone:37,99,235;--section-bg:#dbeafe;--section-header:#b9d6fc;--section-text:#173e77}
+.dashboard-developer{--section-tone:13,148,136;--section-bg:#c5f4e8;--section-header:#95e1ce;--section-text:#115e59}
+.dashboard-monitoring{--section-tone:124,58,237;--section-bg:#e8ddfa;--section-header:#d5c1f7;--section-text:#5427a0}
+.dashboard-customer{--section-tone:180,83,9;--section-bg:#ffebc4;--section-header:#ffd68d;--section-text:#87430a}
 .dashboard-section-heading{
   display:flex;align-items:center;gap:10px;
-  border-bottom:1px solid rgba(var(--section-tone),.25);
-  padding:0 0 10px;margin:0;min-width:0;
+  background:var(--section-header);color:var(--section-text);
+  border:1px solid rgba(var(--section-tone),.32);border-radius:8px;
+  padding:12px 14px;margin:0;min-width:0;
 }
 .dashboard-section-heading::before{
   content:"";width:10px;height:10px;border-radius:50%;
   background:rgb(var(--section-tone));flex:none;
 }
 .dashboard-section-heading h2{font-size:16px;font-weight:700;letter-spacing:.01em;margin:0;color:inherit}
+/* Text directly on the light overview background stays readable in either theme. */
+.dashboard-overview .pagehead h1{color:#172b4d}
+.dashboard-overview .crumb,.dashboard-overview .pagehead p{color:#334e70}
+.dashboard-overview .pagehead .eyebrow{color:#174b9e}
 .dashboard-section>.panel,.dashboard-section>.gridpanels,.dashboard-section>.customer-notification{margin:0;min-width:0}
 .dashboard-section .live-grid{min-width:0}
 .dashboard-section #liveOverview,.dashboard-section #simulationOverview{min-width:0}
@@ -77,10 +89,11 @@
 .section-nav-children a{font-size:12px}
 @media(max-width:900px){
   .topbar .brand{flex-basis:100%}
-  .dashboard-section{padding:12px;gap:12px;scroll-margin-top:128px}
+  .dashboard-section{padding:12px;gap:12px;scroll-margin-top:164px}
 }
 @media(max-width:520px){
   .topbar{gap:8px}
+  .topbar .brand-logo{width:84px;height:66px}
   .dashboard-section{padding:9px;border-radius:10px}
   .dashboard-section-heading h2{font-size:15px}
 }
