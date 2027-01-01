@@ -25,7 +25,10 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,"../web/manual.js"),"utf8"),
  assert.equal(getNode("technicalControls").hidden,true);
  assert.equal(getNode("showDetails").attributes["aria-expanded"],"false");
  assert.equal(getNode("execStatus").textContent,"Awaiting approval");
- for(let i=0;i<12;i++)assert.equal(getNode("execMilestone"+i).attributes["data-state"],getNode("execStep"+i).attributes["data-state"]);
+ for(let i=0;i<12;i++){
+   assert.equal(getNode("execMilestone"+i).attributes["data-state"],getNode("execStep"+i).attributes["data-state"]);
+   assert.equal(getNode("execMilestoneLabel"+i).attributes["data-state"],getNode("execStep"+i).attributes["data-state"]);
+ }
  assert.equal(getNode("execMilestone5").attributes["data-state"],"waiting");
  assert.match(getNode("execMilestone5").attributes.title,/Awaiting approval/);
  const devFrame=getNode("devFrame"),customerFrame=getNode("customerFrame");
@@ -54,6 +57,9 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,"../web/manual.js"),"utf8"),
  assert.equal(getNode("execMilestone5").attributes["data-state"],"blocked");
  assert.equal(getNode("execMilestone6").attributes["data-state"],"blocked");
  assert.equal(getNode("execMilestone11").attributes["data-state"],"pending");
+ assert.equal(getNode("execMilestoneLabel4").attributes["data-state"],"complete");
+ assert.equal(getNode("execMilestoneLabel5").attributes["data-state"],"blocked");
+ assert.equal(getNode("execMilestoneLabel11").attributes["data-state"],"pending");
  assert.equal(getNode("liveProgressText").textContent,"3 of 9 stages");
  assert.equal(getNode("liveCustomerBadge").textContent,"Not published");
  await getNode("startJenkins").onclick();

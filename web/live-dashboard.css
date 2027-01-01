@@ -58,6 +58,8 @@
   background:var(--section-bg);
   scroll-margin-top:124px;
 }
+/* External space between the four top-level detail sections; keep inner panel gaps intact. */
+#manualMain > .dashboard-section + .dashboard-section{margin-block-start:clamp(20px,2.4vw,32px)}
 .dashboard-overview{--section-tone:37,99,235;--section-bg:#dbeafe;--section-header:#b9d6fc;--section-text:#173e77}
 .dashboard-developer{--section-tone:13,148,136;--section-bg:#c5f4e8;--section-header:#95e1ce;--section-text:#115e59}
 .dashboard-monitoring{--section-tone:124,58,237;--section-bg:#e8ddfa;--section-header:#d5c1f7;--section-text:#5427a0}

@@ -40,9 +40,13 @@ body:has(#executiveView:not([hidden]))>.topbar{position:sticky;top:0;z-index:20}
 #executiveView #execCount{font-size:15px;white-space:nowrap;color:#164ccc}
 #executiveView .exec-progress-track{height:8px;background:#e5ecf6;border-radius:20px;overflow:hidden}
 #executiveView #execProgressFill{height:100%;width:0;border-radius:20px;background:linear-gradient(90deg,#164ccc,#20a77a);transition:width .8s cubic-bezier(.22,.61,.36,1)}
-/* Marks use the same 12-stage model as the cards. The first mark is at 1/12
-   and the last at 12/12, exactly matching the existing completion bar. */
-#executiveView .exec-progress-rail{position:relative;margin:17px 10px 0}
+/* Twelve labeled milestones share the same geometry as the completion bar.
+   A blank start column + twelve label columns align dots and captions at
+   their centers, while reserving space on both ends of the bar. */
+#executiveView .exec-progress-scroll{overflow-x:auto;min-width:0;padding:12px 0 6px;scrollbar-color:#b9c8dc #edf2f8;scrollbar-width:thin}
+#executiveView .exec-progress-scroll:focus-visible{outline:2px solid #2366df;outline-offset:2px;border-radius:5px}
+#executiveView .exec-progress-timeline{width:100%;min-width:780px;padding:8px 0 2px}
+#executiveView .exec-progress-rail{position:relative;margin:0 calc(100% / 26)}
 #executiveView .exec-milestones{position:absolute;inset:0;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-template-rows:minmax(0,1fr);align-items:center}
 #executiveView .exec-milestone{
   justify-self:end;translate:50% 0;width:12px;height:12px;
@@ -56,8 +60,19 @@ body:has(#executiveView:not([hidden]))>.topbar{position:sticky;top:0;z-index:20}
 #executiveView .exec-milestone[data-state="blocked"]{background:#fff1d4;border-color:#a65d08}
 #executiveView .exec-milestone[data-state="failed"]{background:#b42318;border-color:#b42318}
 #executiveView .exec-milestone[data-state="unknown"]{background:#e8edf4;border-style:dashed}
-#executiveView .exec-milestone-labels{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;margin:14px 10px 0 10px;line-height:1.25;font-size:11px;font-weight:650;color:#51637d;text-align:right}
-#executiveView .exec-milestone-labels span{overflow-wrap:anywhere}
+#executiveView .exec-milestone-labels{
+  display:grid;grid-template-columns:repeat(13,minmax(0,1fr));gap:0;
+  margin:14px 0 0;line-height:1.3;font-size:11px;font-weight:560;
+  color:#51637d;text-align:center;align-items:start;
+}
+#executiveView .exec-milestone-labels span{min-width:0;padding:0 3px;overflow-wrap:break-word}
+#executiveView .exec-milestone-labels span:first-child{grid-column:2}
+#executiveView .exec-milestone-labels .exec-major-label{font-weight:730;color:#18365f}
+#executiveView .exec-milestone-labels [data-state="complete"]{color:#147d59}
+#executiveView .exec-milestone-labels [data-state="active"]{color:#164ccc;font-weight:730}
+#executiveView .exec-milestone-labels [data-state="waiting"],#executiveView .exec-milestone-labels [data-state="blocked"]{color:#915309}
+#executiveView .exec-milestone-labels [data-state="failed"]{color:#b42318}
+#executiveView .exec-milestone-labels [data-state="unknown"]{color:#64748b}
 
 #executiveView .exec-journey{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px;max-width:1440px;margin:0 auto;padding:0;list-style:none}
 #executiveView .exec-phase{--phase-color:#1e51bd;--phase-bg:#e0eaff;position:relative;min-width:0;background:white;border:1px solid #d8e2ef;border-top:4px solid var(--phase-bg);border-radius:13px;padding:15px 15px 16px;box-shadow:0 4px 12px #12335a09;list-style:none;transition:border-color .35s,box-shadow .35s,transform .35s}

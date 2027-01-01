@@ -16,25 +16,40 @@
   </section>
   <section class="exec-progress-panel" aria-label="Live release progress">
     <div class="exec-progress-head"><div><h2>Secure Software Distribution Pipeline</h2><span id="execRelease">Awaiting a release</span></div><strong id="execCount">0 of 12 complete</strong></div>
-    <div class="exec-progress-rail">
-      <div id="execProgress" class="exec-progress-track" role="progressbar" aria-label="Completed release stages" aria-valuemin="0" aria-valuemax="12" aria-valuenow="0"><div id="execProgressFill"></div></div>
-      <div class="exec-milestones" aria-hidden="true">
-        <span id="execMilestone0" class="exec-milestone" data-state="pending" title="GitHub push — Pending"></span>
-        <span id="execMilestone1" class="exec-milestone" data-state="pending" title="Retrieve exact source — Pending"></span>
-        <span id="execMilestone2" class="exec-milestone exec-major-milestone" data-state="pending" title="Upload software — Pending"></span>
-        <span id="execMilestone3" class="exec-milestone" data-state="pending" title="Security scan — Pending"></span>
-        <span id="execMilestone4" class="exec-milestone" data-state="pending" title="Retrieve scan reports — Pending"></span>
-        <span id="execMilestone5" class="exec-milestone exec-major-milestone" data-state="pending" title="Review and approve — Pending"></span>
-        <span id="execMilestone6" class="exec-milestone" data-state="pending" title="Sign software and reports — Pending"></span>
-        <span id="execMilestone7" class="exec-milestone" data-state="pending" title="Verify signatures — Pending"></span>
-        <span id="execMilestone8" class="exec-milestone exec-major-milestone" data-state="pending" title="Publish software — Pending"></span>
-        <span id="execMilestone9" class="exec-milestone" data-state="pending" title="Notify customer — Pending"></span>
-        <span id="execMilestone10" class="exec-milestone" data-state="pending" title="Download software — Pending"></span>
-        <span id="execMilestone11" class="exec-milestone exec-major-milestone" data-state="pending" title="Build software image — Pending"></span>
+    <div class="exec-progress-scroll" role="group" aria-label="Release milestone timeline" tabindex="0">
+      <div class="exec-progress-timeline">
+        <div class="exec-progress-rail">
+          <div id="execProgress" class="exec-progress-track" role="progressbar" aria-label="Completed release stages" aria-valuemin="0" aria-valuemax="12" aria-valuenow="0"><div id="execProgressFill"></div></div>
+          <div class="exec-milestones" aria-hidden="true">
+            <span id="execMilestone0" class="exec-milestone" data-state="pending" title="GitHub push — Pending"></span>
+            <span id="execMilestone1" class="exec-milestone" data-state="pending" title="Retrieve exact source — Pending"></span>
+            <span id="execMilestone2" class="exec-milestone exec-major-milestone" data-state="pending" title="Upload software — Pending"></span>
+            <span id="execMilestone3" class="exec-milestone" data-state="pending" title="Security scan — Pending"></span>
+            <span id="execMilestone4" class="exec-milestone" data-state="pending" title="Retrieve scan reports — Pending"></span>
+            <span id="execMilestone5" class="exec-milestone exec-major-milestone" data-state="pending" title="Review and approve — Pending"></span>
+            <span id="execMilestone6" class="exec-milestone" data-state="pending" title="Sign software and reports — Pending"></span>
+            <span id="execMilestone7" class="exec-milestone" data-state="pending" title="Verify signatures — Pending"></span>
+            <span id="execMilestone8" class="exec-milestone exec-major-milestone" data-state="pending" title="Publish software — Pending"></span>
+            <span id="execMilestone9" class="exec-milestone" data-state="pending" title="Notify customer — Pending"></span>
+            <span id="execMilestone10" class="exec-milestone" data-state="pending" title="Download software — Pending"></span>
+            <span id="execMilestone11" class="exec-milestone exec-major-milestone" data-state="pending" title="Build software image — Pending"></span>
+          </div>
+        </div>
+        <div class="exec-milestone-labels" aria-hidden="true">
+          <span id="execMilestoneLabel0" data-state="pending">GitHub push</span>
+          <span id="execMilestoneLabel1" data-state="pending">Get source</span>
+          <span id="execMilestoneLabel2" class="exec-major-label" data-state="pending">Upload software</span>
+          <span id="execMilestoneLabel3" data-state="pending">Security scan</span>
+          <span id="execMilestoneLabel4" data-state="pending">Scan reports</span>
+          <span id="execMilestoneLabel5" class="exec-major-label" data-state="pending">Approval</span>
+          <span id="execMilestoneLabel6" data-state="pending">Sign hashes</span>
+          <span id="execMilestoneLabel7" data-state="pending">Verify signatures</span>
+          <span id="execMilestoneLabel8" class="exec-major-label" data-state="pending">Publish software</span>
+          <span id="execMilestoneLabel9" data-state="pending">Notify customer</span>
+          <span id="execMilestoneLabel10" data-state="pending">Download software</span>
+          <span id="execMilestoneLabel11" class="exec-major-label" data-state="pending">Build image</span>
+        </div>
       </div>
-    </div>
-    <div class="exec-milestone-labels" aria-hidden="true">
-      <span>Upload</span><span>Approval</span><span>Publication</span><span>Customer build</span>
     </div>
   </section>
   <ol id="execJourney" class="exec-journey" aria-label="Software release journey">
