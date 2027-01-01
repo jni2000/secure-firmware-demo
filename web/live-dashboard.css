@@ -58,8 +58,33 @@
   background:var(--section-bg);
   scroll-margin-top:124px;
 }
-/* External space between the four top-level detail sections; keep inner panel gaps intact. */
-#manualMain > .dashboard-section + .dashboard-section{margin-block-start:clamp(20px,2.4vw,32px)}
+/* Maintain the colored-section spacing, including the new paired terminal row. */
+#manualMain > .dashboard-section + .dashboard-section,
+#manualMain > .dashboard-section + .details-terminal-grid{margin-block-start:clamp(20px,2.4vw,32px)}
+#manualMain .status-monitoring-heading{
+  font-size:16px;font-weight:700;line-height:1.3;color:#173e77;
+  margin:18px 0 10px;
+}
+#manualMain #liveOverview > .pipeline-panel,
+#manualMain #simulationOverview > .pipeline-panel{margin-block:0}
+#manualMain #liveOverview > .metrics,
+#manualMain #simulationOverview > .metrics{margin-block:0}
+/* Fit both independent SSH windows side by side whenever the actual content
+   width can accommodate them; otherwise stack without horizontal overflow. */
+#manualMain > .details-terminal-grid{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));
+  gap:clamp(20px,2.4vw,32px);align-items:start;min-width:0;width:100%;
+}
+#manualMain .details-terminal-grid > .dashboard-section{min-width:0;margin:0;align-content:start}
+#manualMain .details-terminal-grid .terminal-panel{min-width:0}
+#manualMain .details-terminal-grid .panel-heading{min-width:0;min-height:76px;box-sizing:border-box;flex-wrap:wrap;gap:8px}
+#manualMain .details-terminal-grid .panel-title,
+#manualMain .details-terminal-grid .panel-title > div{min-width:0}
+#manualMain .details-terminal-grid .panel-title{flex:1 1 180px}
+#manualMain .details-terminal-grid #devProfile,
+#manualMain .details-terminal-grid #customerProfile{overflow-wrap:anywhere}
+#manualMain .details-terminal-grid .terminal-help{min-height:66px;box-sizing:border-box}
+#manualMain .details-terminal-grid .ssh-frame{display:block;width:100%;max-width:100%;min-width:0;box-sizing:border-box}
 .dashboard-overview{--section-tone:37,99,235;--section-bg:#dbeafe;--section-header:#b9d6fc;--section-text:#173e77}
 .dashboard-developer{--section-tone:13,148,136;--section-bg:#c5f4e8;--section-header:#95e1ce;--section-text:#115e59}
 .dashboard-monitoring{--section-tone:124,58,237;--section-bg:#e8ddfa;--section-header:#d5c1f7;--section-text:#5427a0}
