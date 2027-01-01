@@ -25,10 +25,17 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,"../web/manual.js"),"utf8"),
  assert.equal(getNode("technicalControls").hidden,true);
  assert.equal(getNode("showDetails").attributes["aria-expanded"],"false");
  assert.equal(getNode("execStatus").textContent,"Awaiting approval");
- for(let i=0;i<12;i++){
-   assert.equal(getNode("execMilestone"+i).attributes["data-state"],getNode("execStep"+i).attributes["data-state"]);
-   assert.equal(getNode("execMilestoneLabel"+i).attributes["data-state"],getNode("execStep"+i).attributes["data-state"]);
+ const visibleMilestones=[0,1,2,3,4,5,6,8,10,11];
+ for(let i=0;i<visibleMilestones.length;i++){
+   const step=visibleMilestones[i];
+   assert.equal(getNode("execMilestone"+i).attributes["data-state"],getNode("execStep"+step).attributes["data-state"]);
+   assert.equal(getNode("execMilestoneLabel"+i).attributes["data-state"],getNode("execStep"+step).attributes["data-state"]);
  }
+ assert.equal(getNode("execProgress").attributes["aria-valuemax"],"10");
+ assert(!nodes.has("execMilestone10"));
+ assert(!nodes.has("execStep9")); // customer notification only in details
+ assert.match(getNode("execMilestone0").attributes.title,/Release ready/);
+ assert.match(getNode("execMilestone7").attributes.title,/Publish release/);
  assert.equal(getNode("execMilestone5").attributes["data-state"],"waiting");
  assert.match(getNode("execMilestone5").attributes.title,/Awaiting approval/);
  const devFrame=getNode("devFrame"),customerFrame=getNode("customerFrame");
@@ -50,16 +57,18 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,"../web/manual.js"),"utf8"),
  liveCompleted=true;await getNode("refreshLive").onclick();
  assert.equal(getNode("liveJobBadge").textContent,"Scan-only stop");
  assert.equal(getNode("execStatus").textContent,"Scan complete");
- assert.equal(getNode("execCount").textContent,"5 of 12 complete");
+ assert.equal(getNode("execCount").textContent,"5 of 10 complete");
  assert.equal(getNode("execStep6").attributes["data-state"],"blocked");
+ assert.equal(getNode("execStep7").attributes["data-state"],"blocked");
+ assert.equal(getNode("execProgressFill").style.width,"50%");
  assert.equal(getNode("execProgress").attributes["aria-valuenow"],"5");
  assert.equal(getNode("execMilestone4").attributes["data-state"],"complete");
  assert.equal(getNode("execMilestone5").attributes["data-state"],"blocked");
  assert.equal(getNode("execMilestone6").attributes["data-state"],"blocked");
- assert.equal(getNode("execMilestone11").attributes["data-state"],"pending");
+ assert.equal(getNode("execMilestone9").attributes["data-state"],"pending");
  assert.equal(getNode("execMilestoneLabel4").attributes["data-state"],"complete");
  assert.equal(getNode("execMilestoneLabel5").attributes["data-state"],"blocked");
- assert.equal(getNode("execMilestoneLabel11").attributes["data-state"],"pending");
+ assert.equal(getNode("execMilestoneLabel9").attributes["data-state"],"pending");
  assert.equal(getNode("liveProgressText").textContent,"3 of 9 stages");
  assert.equal(getNode("liveCustomerBadge").textContent,"Not published");
  await getNode("startJenkins").onclick();
