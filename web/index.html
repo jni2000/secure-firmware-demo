@@ -1,12 +1,12 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="SODIACS secure software distribution dashboard"><title>PKI Center™: SODIACS® Software Security and Distribution</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="manual.css"><link rel="stylesheet" href="live-dashboard.css"><link rel="stylesheet" href="executive.css"></head>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="SODIACS secure software distribution dashboard"><title>PKI Center™ | SODIACS® Software Security and Distribution</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="manual.css"><link rel="stylesheet" href="live-dashboard.css"><link rel="stylesheet" href="executive.css"></head>
 <body>
-<header class="topbar"><div class="brand"><div class="brand-logo"><img src="vistance-logo.webp" alt="Vistance Networks" width="2048" height="1600"></div><div><b class="brand-name">PKI Center™: SODIACS® Software Security and Distribution</b><small>Secure release workflow</small></div></div><div class="topright"><div id="technicalControls" hidden><span class="demo-pill" id="viewBadge">Live · real SSH</span><div class="mode-switch" role="group" aria-label="Workflow view"><button id="modeLive" type="button" aria-pressed="true">Live</button><button id="modeSimulation" type="button" aria-pressed="false">Simulation</button></div><button id="configButton" class="secondary">Configuration</button></div><button id="showDetails" class="exec-details-button" type="button" aria-controls="technicalView" aria-expanded="false">Show details</button></div></header>
+<header class="topbar"><div class="brand"><div class="brand-logo"><img src="vistance-logo-white.webp" alt="Vistance Networks" width="2048" height="1600"></div><div><b class="brand-name">PKI Center™ <span class="brand-divider" aria-hidden="true">|</span> SODIACS® Software Security and Distribution</b><small>Secure release workflow</small></div></div><div class="topright"><div id="technicalControls" hidden><span class="demo-pill" id="viewBadge">Live · real SSH</span><div class="mode-switch" role="group" aria-label="Workflow view"><button id="modeLive" type="button" aria-pressed="true">Live</button><button id="modeSimulation" type="button" aria-pressed="false">Simulation</button></div><button id="configButton" class="secondary">Configuration</button></div><button id="showDetails" class="exec-details-button" type="button" aria-controls="technicalView" aria-expanded="false">Show details</button></div></header>
 <main id="executiveView" class="executive-view" aria-labelledby="execTitle">
   <section class="exec-hero">
     <div class="exec-hero-copy">
       <div class="exec-live-label"><span id="execLiveDot" class="exec-live-dot" data-state="idle" aria-hidden="true"></span><span id="execConnection">Connecting to live pipeline</span></div>
-      <h1 id="execTitle">From code to trusted delivery.</h1>
-      <p>One secure journey from developer commit to customer-built software.</p>
+      <h1 id="execTitle">From secure development to trusted deployment</h1>
+      <p>Vulnerability management, software composition and authenticity, export control…</p>
     </div>
     <div class="exec-current" id="execCurrent" data-tone="idle" role="status" aria-live="polite" aria-atomic="true">
       <span class="exec-current-label">Current release</span>
@@ -16,7 +16,26 @@
   </section>
   <section class="exec-progress-panel" aria-label="Live release progress">
     <div class="exec-progress-head"><div><h2>Secure Software Distribution Pipeline</h2><span id="execRelease">Awaiting a release</span></div><strong id="execCount">0 of 12 complete</strong></div>
-    <div id="execProgress" class="exec-progress-track" role="progressbar" aria-label="Completed release stages" aria-valuemin="0" aria-valuemax="12" aria-valuenow="0"><div id="execProgressFill"></div></div>
+    <div class="exec-progress-rail">
+      <div id="execProgress" class="exec-progress-track" role="progressbar" aria-label="Completed release stages" aria-valuemin="0" aria-valuemax="12" aria-valuenow="0"><div id="execProgressFill"></div></div>
+      <div class="exec-milestones" aria-hidden="true">
+        <span id="execMilestone0" class="exec-milestone" data-state="pending" title="GitHub push — Pending"></span>
+        <span id="execMilestone1" class="exec-milestone" data-state="pending" title="Retrieve exact source — Pending"></span>
+        <span id="execMilestone2" class="exec-milestone exec-major-milestone" data-state="pending" title="Upload software — Pending"></span>
+        <span id="execMilestone3" class="exec-milestone" data-state="pending" title="Security scan — Pending"></span>
+        <span id="execMilestone4" class="exec-milestone" data-state="pending" title="Retrieve scan reports — Pending"></span>
+        <span id="execMilestone5" class="exec-milestone exec-major-milestone" data-state="pending" title="Review and approve — Pending"></span>
+        <span id="execMilestone6" class="exec-milestone" data-state="pending" title="Sign software and reports — Pending"></span>
+        <span id="execMilestone7" class="exec-milestone" data-state="pending" title="Verify signatures — Pending"></span>
+        <span id="execMilestone8" class="exec-milestone exec-major-milestone" data-state="pending" title="Publish software — Pending"></span>
+        <span id="execMilestone9" class="exec-milestone" data-state="pending" title="Notify customer — Pending"></span>
+        <span id="execMilestone10" class="exec-milestone" data-state="pending" title="Download software — Pending"></span>
+        <span id="execMilestone11" class="exec-milestone exec-major-milestone" data-state="pending" title="Build software image — Pending"></span>
+      </div>
+    </div>
+    <div class="exec-milestone-labels" aria-hidden="true">
+      <span>Upload</span><span>Approval</span><span>Publication</span><span>Customer build</span>
+    </div>
   </section>
   <ol id="execJourney" class="exec-journey" aria-label="Software release journey">
     <li class="exec-phase" id="execPhase0" data-state="pending">

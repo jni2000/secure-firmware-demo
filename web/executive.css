@@ -1,6 +1,9 @@
 /* Executive view: independent of the detailed dashboard and its terminal styling. */
 body:has(#executiveView:not([hidden]))>.topbar{position:sticky;top:0;z-index:20}
 #technicalControls{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.topbar #technicalControls .demo-pill{background:#ffffff16;color:#e0eaff;border:1px solid #ffffff35}
+.topbar #technicalControls .mode-switch{border-color:#ffffff40;color:#fff}
+.topbar #technicalControls #configButton{color:#18365f;background:#fff;border-color:#d2e1f5}
 #showDetails.exec-details-button{display:inline-flex;gap:10px;align-items:center;justify-content:center;border:1px solid #164ccc;border-radius:8px;padding:11px 16px;background:#164ccc;color:white;line-height:1.2;font-family:inherit;font-size:14px;font-weight:650;cursor:pointer;white-space:nowrap;transition:background .2s,box-shadow .2s}
 #showDetails:hover{background:#123aa0;box-shadow:0 3px 11px #164ccc30}
 #showDetails:focus-visible{outline:3px solid #75a9ff;outline-offset:3px}
@@ -20,7 +23,7 @@ body:has(#executiveView:not([hidden]))>.topbar{position:sticky;top:0;z-index:20}
 #executiveView .exec-live-dot[data-state="live"]{background:#67e8bd;box-shadow:0 0 0 3px #67e8bd36}
 #executiveView .exec-live-dot[data-state="active"]{background:#67e8bd;animation:exec-live-pulse 1.8s ease-in-out infinite}
 #executiveView .exec-live-dot[data-state="unavailable"]{background:#ffcd84}
-#executiveView .exec-hero h1{font-size:clamp(28px,3.5vw,49px);letter-spacing:-.04em;line-height:1.12;font-weight:740;color:#fff;margin:13px 0 9px}
+#executiveView .exec-hero h1{font-size:clamp(28px,3.25vw,46px);letter-spacing:-.04em;line-height:1.12;font-weight:740;color:#fff;margin:13px 0 9px}
 #executiveView .exec-hero p{color:#d9e7ff;font-size:clamp(14px,1.35vw,18px);line-height:1.5;margin:0}
 #executiveView .exec-current{display:flex;flex-direction:column;align-items:flex-start;gap:9px;min-width:0;padding:20px 22px;border:1px solid #ffffff32;border-left:4px solid #90b8ff;border-radius:12px;background:#ffffff15}
 #executiveView .exec-current[data-tone="active"]{border-left-color:#81c6ff}
@@ -37,6 +40,25 @@ body:has(#executiveView:not([hidden]))>.topbar{position:sticky;top:0;z-index:20}
 #executiveView #execCount{font-size:15px;white-space:nowrap;color:#164ccc}
 #executiveView .exec-progress-track{height:8px;background:#e5ecf6;border-radius:20px;overflow:hidden}
 #executiveView #execProgressFill{height:100%;width:0;border-radius:20px;background:linear-gradient(90deg,#164ccc,#20a77a);transition:width .8s cubic-bezier(.22,.61,.36,1)}
+/* Marks use the same 12-stage model as the cards. The first mark is at 1/12
+   and the last at 12/12, exactly matching the existing completion bar. */
+#executiveView .exec-progress-rail{position:relative;margin:17px 10px 0}
+#executiveView .exec-milestones{position:absolute;inset:0;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-template-rows:minmax(0,1fr);align-items:center}
+#executiveView .exec-milestone{
+  justify-self:end;translate:50% 0;width:12px;height:12px;
+  border-radius:50%;border:2px solid #9aacbf;background:#fff;
+  transition:background .25s,border-color .25s;box-shadow:0 0 0 2px #fff;
+}
+#executiveView .exec-major-milestone{width:17px;height:17px;border-color:#6983a4}
+#executiveView .exec-milestone[data-state="complete"]{background:#147d59;border-color:#147d59;animation:exec-confirm .4s ease-out both}
+#executiveView .exec-milestone[data-state="active"]{background:#2366df;border-color:#2366df;animation:exec-node-pulse 1.8s ease-in-out infinite}
+#executiveView .exec-milestone[data-state="waiting"]{background:#d9952e;border-color:#b87817}
+#executiveView .exec-milestone[data-state="blocked"]{background:#fff1d4;border-color:#a65d08}
+#executiveView .exec-milestone[data-state="failed"]{background:#b42318;border-color:#b42318}
+#executiveView .exec-milestone[data-state="unknown"]{background:#e8edf4;border-style:dashed}
+#executiveView .exec-milestone-labels{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;margin:14px 10px 0 10px;line-height:1.25;font-size:11px;font-weight:650;color:#51637d;text-align:right}
+#executiveView .exec-milestone-labels span{overflow-wrap:anywhere}
+
 #executiveView .exec-journey{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px;max-width:1440px;margin:0 auto;padding:0;list-style:none}
 #executiveView .exec-phase{--phase-color:#1e51bd;--phase-bg:#e0eaff;position:relative;min-width:0;background:white;border:1px solid #d8e2ef;border-top:4px solid var(--phase-bg);border-radius:13px;padding:15px 15px 16px;box-shadow:0 4px 12px #12335a09;list-style:none;transition:border-color .35s,box-shadow .35s,transform .35s}
 #executiveView #execPhase1{--phase-color:#0d766c;--phase-bg:#d4f4ec}
@@ -94,6 +116,9 @@ body:has(#executiveView:not([hidden]))>.topbar{position:sticky;top:0;z-index:20}
   #executiveView .exec-step{min-height:61px}
   #executiveView .exec-current{padding:15px}
   #executiveView .exec-progress-panel{padding:13px}
+  #executiveView .exec-milestone{width:10px;height:10px}
+  #executiveView .exec-major-milestone{width:14px;height:14px}
+  #executiveView .exec-milestone-labels{font-size:10px}
 }
 @media(prefers-reduced-motion:reduce){
   #executiveView *,#executiveView *::before,#executiveView *::after{animation:none!important;transition:none!important;transform:none!important}

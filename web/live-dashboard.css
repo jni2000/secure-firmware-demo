@@ -35,16 +35,18 @@
 @media(max-width:800px){.listener-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.live-grid{grid-template-columns:1fr}.mode-switch button{padding:6px 8px}.topright{flex-wrap:wrap}}
 
 /* Vistance branding and four distinct, solid workflow backgrounds. Inner panels and terminals remain unchanged. */
-.topbar{height:auto;min-height:64px;gap:12px;flex-wrap:wrap}
+.topbar{height:auto;min-height:64px;gap:12px;flex-wrap:wrap;background:#0c224b;color:#fff;border-bottom:1px solid #28436e}
 .topbar .brand{flex:1 1 460px;min-width:0;max-width:100%}
 .topbar .brand>div:last-child{min-width:0;flex:1 1 0}
 .topbar .brand-logo{
   display:flex;align-items:center;justify-content:center;
   flex:0 0 auto;width:116px;height:88px;padding:4px;box-sizing:border-box;
-  border-radius:6px;background:#fff;
+  border-radius:6px;background:transparent;
 }
 .topbar .brand-logo img{display:block;width:100%;height:100%;object-fit:contain}
-.topbar .brand .brand-name{font-size:clamp(13px,1.2vw,19px);line-height:1.3;white-space:normal;overflow-wrap:anywhere;display:block}
+.topbar .brand .brand-name{font-size:clamp(13px,1.2vw,19px);line-height:1.3;white-space:normal;overflow-wrap:anywhere;display:block;color:#fff}
+.topbar .brand .brand-divider{display:inline-block;color:#fff;font-weight:400;margin-inline:.35em;white-space:nowrap}
+.topbar .brand small{color:#cbdaf0}
 .topbar .topright{flex-shrink:0;max-width:100%;flex-wrap:wrap}
 .dashboard-section{
   --section-tone:37,99,235;

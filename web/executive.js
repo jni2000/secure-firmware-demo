@@ -184,6 +184,10 @@
     get("execProgressFill").style.width=(m.done*100/12)+"%";
     for(let i=0;i<12;i++) {
       setState("execStep"+i,m.states[i]);
+      setState("execMilestone"+i,m.states[i]);
+      const milestone=get("execMilestone"+i);
+      const tooltip=STEPS[i]+" — "+(m.notes[i]||label[m.states[i]]);
+      if(milestone&&milestone.getAttribute("title")!==tooltip)milestone.setAttribute("title",tooltip);
       setText("execNode"+i,glyph[m.states[i]]);
       setText("execState"+i,m.notes[i]||label[m.states[i]]);
     }
