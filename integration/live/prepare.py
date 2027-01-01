@@ -13,19 +13,10 @@ def write_json(path,data):
         json.dump(data,f,indent=2); f.write("\n")
 
 def configure(path):
+    # Retain the old CLI option, but never rewrite the operator's selection.
     data=read_config(path)
-    expected={"account":"jni2000","repository":"stm32-mw-mcuboot","branch":"main","user":"jni2000"}
-    if all(data["github"].get(k)==v for k,v in expected.items()):
-        return
-    backup=path.with_name(path.name+".pre-live-push")
-    if not backup.exists():
-        with os.fdopen(os.open(backup,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"wb") as f: f.write(path.read_bytes())
-    data["github"].update(expected)
-    fd,tmp=tempfile.mkstemp(dir=path.parent,prefix=".config-")
-    try:
-        with os.fdopen(fd,"w") as f: json.dump(data,f,indent=2); f.write("\n")
-        os.replace(tmp,path)
-    finally: pathlib.Path(tmp).unlink(missing_ok=True)
+    target=target_from_config(data)
+    print(f"Configured target: {target.repository} ({target.branch})")
 
 def stage(path, enable_upload, enable_signing):
     data=read_config(path); g=validate_target(data)
@@ -90,7 +81,7 @@ def main():
     p.add_argument("--enable-signing",action="store_true")
     a=p.parse_args(); os.umask(0o077)
     require(a.configure or a.stage,"Select --configure or --stage")
-    if a.configure: configure(a.config); print("GitHub target configured.")
+    if a.configure: configure(a.config)
     if a.stage: stage(a.config,a.enable_upload,a.enable_signing)
 
 if __name__=="__main__":

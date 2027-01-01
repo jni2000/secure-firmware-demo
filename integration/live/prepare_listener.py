@@ -10,9 +10,9 @@ import re
 import shutil
 import tempfile
 
-from common import (DOCKER_JENKINS_URL, LiveError, REPOSITORY, BRANCH,
+from common import (DOCKER_JENKINS_URL, LiveError,
                     local_jenkins_url, read_config, require, secret_path,
-                    token, validate_target)
+                    token, validate_target, target_from_config, state_target)
 from listen import now, save
 
 def private_dir(path, *, create=False):
@@ -32,9 +32,8 @@ def locked(path):
             raise LiveError("Listener is running; stop the old shell process and listener container first") from None
         yield
 
-def validate_state(path):
-    data=read_config(path)
-    require(isinstance(data.get("since"),str) and
+def validate_ledger(data):
+    require(isinstance(data,dict) and isinstance(data.get("since"),str) and
             re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z",data["since"]) and
             isinstance(data.get("runs"),dict),"Invalid listener state; do not initialize over it")
     for rid,entry in data["runs"].items():
@@ -42,18 +41,52 @@ def validate_state(path):
                 re.fullmatch(r"[0-9a-f]{40}",str(entry.get("sha",""))) and
                 entry.get("status") in ("submitting","needs-reconciliation","queued"),
                 "Invalid listener run record; reconcile state manually")
+    return state_target(data)
+
+def validate_state(path):
+    data=read_config(path,limit=8*1024*1024)
+    active=validate_ledger(data)
+    inactive=data.get("inactive_targets",[])
+    require(isinstance(inactive,list),"Invalid inactive listener state")
+    seen={active}
+    for ledger in inactive:
+        require(isinstance(ledger,dict) and set(ledger)=={"target","since","runs"},
+                "Invalid inactive target ledger")
+        target=validate_ledger(ledger)
+        require(target not in seen,"Duplicate listener target ledger")
+        seen.add(target)
     return data
+
+def select_target(old,target,*,switch=False):
+    if old is None:
+        return {"target":target.as_dict(),"since":now(),"runs":{}},False
+    previous=state_target(old)
+    if previous==target:
+        # Stamp legacy state without moving its original watermark or run IDs.
+        return {**old,"target":target.as_dict()},False
+    require(switch,"Repository or branch changed; stop listener and Jenkins, then use --switch-target")
+    inactive=list(old.get("inactive_targets",[]))
+    incoming=next((item for item in inactive if state_target(item)==target),None)
+    inactive=[item for item in inactive if state_target(item)!=target]
+    inactive.append({"target":previous.as_dict(),"since":old["since"],"runs":old["runs"]})
+    # A switch is deliberately forward-only. Do not ingest pushes completed
+    # while a target was not selected, and retain all previously seen run IDs.
+    result={"target":target.as_dict(),"since":now(),
+            "runs":incoming["runs"] if incoming else {},"inactive_targets":inactive}
+    return result,True
 
 def write_private(path, value):
     with path.open("x",encoding="utf-8") as f:
         f.write(value)
     path.chmod(0o600)
 
-def prepare(config_path, *, initialize=False):
+def prepare(config_path, *, initialize=False, switch_target=False):
     # Caller runs as the same host account that ran the standalone listener.
     # Preserve the original runtime config and never mount it in this service.
     config=read_config(config_path)
     g=validate_target(config)
+    target=target_from_config(config)
+    require(not (initialize and switch_target),"Choose --init or --switch-target, not both")
     j=config["jenkins"]
     require(j["enabled"] is True,"Jenkins is disabled")
     require(isinstance(j["api_url"],str) and j["api_url"].rstrip("/")==DOCKER_JENKINS_URL,
@@ -83,6 +116,7 @@ def prepare(config_path, *, initialize=False):
             else:
                 require(initialize,"Existing listener state not found; use --init only for a brand-new listener")
                 old=None
+            selected,switched=select_target(old,target,switch=switch_target)
             require(not dest.is_symlink(),"Unsafe listener credential directory")
             if dest.exists(): private_dir(dest)
             folder=pathlib.Path(tempfile.mkdtemp(dir=root,prefix=".listener-credentials-"))
@@ -93,24 +127,29 @@ def prepare(config_path, *, initialize=False):
                 write_private(folder/"secrets/github_actions_read_token",github_token+"\n")
                 write_private(folder/"jenkins-secrets/api_token",jenkins_token+"\n")
                 minimal={
-                    "github": {"account":REPOSITORY.split("/")[0],"repository":REPOSITORY.split("/")[1],
-                               "branch":BRANCH,"user":g["user"],"api_token_file":"secrets/github_actions_read_token"},
+                    "github": {"account":g["account"],"repository":g["repository"],
+                               "branch":g["branch"],"user":g["user"],"api_token_file":"secrets/github_actions_read_token"},
                     "jenkins":{"enabled":True,"api_url":DOCKER_JENKINS_URL,"browser_url":browser,
                                "user":j["user"],"api_token_file":"jenkins-secrets/api_token"},
                 }
                 write_private(folder/"config.json",json.dumps(minimal,indent=2)+"\n")
                 if legacy.exists():
-                    # Same filesystem; a single atomic move, not a fresh copy.
+                    # Move the original ledger under the shared lock; then
+                    # add its target binding without dropping any records.
                     os.rename(legacy,state)
                     for directory in (root,state_dir):
                         fd=os.open(directory,os.O_RDONLY)
                         try: os.fsync(fd)
                         finally: os.close(fd)
                     print("Migrated the original listener state without resetting any run IDs.")
-                elif old is None:
-                    old={"since":now(),"runs":{}}
-                    save(state,old)
+                if old is None or selected!=old:
+                    save(state,selected)
+                if old is None:
                     print("Initialized new listener state; only future runs will trigger.")
+                elif switched:
+                    print(f"Switched to {target.repository} ({target.branch}); previous run history retained, future pushes only.")
+                    # The stopped listener's status may belong to another repo.
+                    (root/"listener-status"/"status.json").unlink(missing_ok=True)
                 else:
                     print("Existing listener state retained.")
                 if dest.exists():
@@ -125,7 +164,7 @@ def prepare(config_path, *, initialize=False):
                         backup=None
                     raise
                 if backup is not None: shutil.rmtree(backup)
-                print(f"Preserved {len(old['runs'])} recorded GitHub run IDs, since {old['since']}.")
+                print(f"Preserved {len(selected['runs'])} recorded GitHub run IDs, since {selected['since']}.")
                 print("Staged only GitHub read token and Jenkins API token. No other secrets copied.")
                 print(f"Run listener as host UID:GID {os.getuid()}:{os.getgid()}.")
             finally:
@@ -135,9 +174,10 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--config",type=pathlib.Path,default=pathlib.Path("runtime/config.json"))
     p.add_argument("--init",action="store_true",help="Initialize only a brand-new listener (never use for migration)")
+    p.add_argument("--switch-target",action="store_true",help="Select the configured repository/branch; retain old ledgers and start with future pushes")
     a=p.parse_args()
     os.umask(0o077)
-    prepare(a.config,initialize=a.init)
+    prepare(a.config,initialize=a.init,switch_target=a.switch_target)
 
 if __name__=="__main__":
     try: main()

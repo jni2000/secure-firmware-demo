@@ -11,7 +11,7 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT),str(ROOT/"integration/live")]
 from serve import listener_status
 from listen import ListenerStatus,poll_cycle,save
-from common import REPOSITORY,BRANCH,LiveError
+from common import LEGACY_REPOSITORY as REPOSITORY,LEGACY_BRANCH as BRANCH,LiveError
 from jenkins_api import JenkinsBridge
 from local_config import Configuration,ConfigError
 
@@ -68,10 +68,10 @@ class DashboardTests(unittest.TestCase):
 
     def test_console_accepts_only_trusted_markers_and_no_fake_publication(self):
         config=Mock()
-        config.data={"jenkins":{"api_url":"http://jenkins:8080","browser_url":"http://127.0.0.1:8080"}}
+        config.data={"jenkins":{"api_url":"http://jenkins:8080","browser_url":"http://127.0.0.1:8080"},"github":{"account":"jni2000","repository":"stm32-mw-mcuboot","branch":"main"}}
         bridge=JenkinsBridge(config)
         data={"number":4,"building":False,"result":"FAILURE","actions":[{"parameters":[
-              {"name":"COMMIT_SHA","value":"a"*40},{"name":"GITHUB_RUN_ID","value":"123"}]}],
+              {"name":"REPOSITORY","value":REPOSITORY},{"name":"BRANCH","value":BRANCH},{"name":"COMMIT_SHA","value":"a"*40},{"name":"GITHUB_RUN_ID","value":"123"}]}],
               "artifacts":[{"relativePath":"source/evidence/vulns.pdf"},{"relativePath":"private/p12"}]}
         raw=b"""19:14:44 LIVE_STAGE|PUSH_VALIDATED
 19:14:45 LIVE_STAGE|CHECKOUT_COMPLETE
@@ -102,10 +102,10 @@ DASHBOARD_NOTICE|APPROVED_DEMO_RELEASE|fake
 
     def test_real_jenkins_bracketed_iso_timestamps_and_complete_api_history(self):
         config=Mock()
-        config.data={"jenkins":{"api_url":"http://jenkins:8080","browser_url":"http://127.0.0.1:8080"}}
+        config.data={"jenkins":{"api_url":"http://jenkins:8080","browser_url":"http://127.0.0.1:8080"},"github":{"account":"jni2000","repository":"stm32-mw-mcuboot","branch":"main"}}
         bridge=JenkinsBridge(config)
         data={"number":5,"building":False,"result":"FAILURE","actions":[{"parameters":[
-              {"name":"COMMIT_SHA","value":"e0e9be15a9b032d98f97ce119a362e15686ed781"},
+              {"name":"REPOSITORY","value":REPOSITORY},{"name":"BRANCH","value":BRANCH},{"name":"COMMIT_SHA","value":"e0e9be15a9b032d98f97ce119a362e15686ed781"},
               {"name":"GITHUB_RUN_ID","value":"53046461376"}]}],
               "artifacts":[{"relativePath":"source/evidence/vulns.pdf"}]}
         lines=[

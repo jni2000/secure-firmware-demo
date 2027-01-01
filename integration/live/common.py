@@ -5,12 +5,14 @@ import os
 import pathlib
 import re
 import ssl
+from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler, HTTPSHandler, ProxyHandler
 
-REPOSITORY = "jni2000/stm32-mw-mcuboot"
-BRANCH = "main"
+# The original demo target is used ONLY to identify pre-upgrade state.
+LEGACY_REPOSITORY = "jni2000/stm32-mw-mcuboot"
+LEGACY_BRANCH = "main"
 WORKFLOW = "secure-firmware-push.yml"
 WORKFLOW_PATH = ".github/workflows/" + WORKFLOW
 JOB = "secure-firmware-live-release"
@@ -29,10 +31,10 @@ def private_file(path):
             "Private file missing, symlinked or not mode 0600/0400")
     return p
 
-def read_config(path):
+def read_config(path, *, limit=262144):
     try:
         p = private_file(path)
-        require(p.stat().st_size <= 262144, "Configuration too large")
+        require(p.stat().st_size <= limit, "Configuration too large")
         data = json.loads(p.read_text())
         require(isinstance(data, dict), "Configuration must be an object")
         return data
@@ -57,11 +59,57 @@ def token(path):
     require(bool(value) and all(33 <= ord(c) <= 126 for c in value), "Invalid token")
     return value
 
+@dataclass(frozen=True)
+class Target:
+    repository: str
+    branch: str
+
+    def __post_init__(self):
+        parts = self.repository.split("/") if isinstance(self.repository, str) else []
+        require(len(parts) == 2 and
+                re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}", parts[0]) and
+                re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", parts[1]) and
+                parts[1] not in {".", ".."},
+                "Invalid GitHub owner/repository")
+        branch = self.branch
+        require(isinstance(branch, str) and re.fullmatch(r"[A-Za-z0-9_./-]{1,255}", branch)
+                and not branch.startswith("-") and ".." not in branch
+                and not branch.endswith(".") and
+                all(part and not part.startswith(".") and not part.endswith(".lock")
+                    for part in branch.split("/")),
+                "Invalid Git branch name (use letters, numbers, slash, dash, underscore or dot)")
+        # GitHub owner/repository case is insensitive; Git refs are not.
+        object.__setattr__(self, "repository", self.repository.lower())
+
+    @property
+    def clone_url(self):
+        return "https://github.com/" + self.repository + ".git"
+
+    def as_dict(self):
+        return {"repository": self.repository, "branch": self.branch}
+
+LEGACY_TARGET = Target(LEGACY_REPOSITORY, LEGACY_BRANCH)
+
+def target_from_config(data):
+    g = data.get("github") if isinstance(data, dict) else None
+    require(isinstance(g, dict) and all(isinstance(g.get(k), str) for k in
+            ("account", "repository", "branch")) and
+            "/" not in g["account"] and "/" not in g["repository"],
+            "Configure separate github.account, repository and branch names")
+    return Target(g["account"] + "/" + g["repository"], g["branch"])
+
 def validate_target(data):
-    g = data["github"]
-    require(g["account"] + "/" + g["repository"] == REPOSITORY and g["branch"] == BRANCH,
-            "Configuration must select jni2000/stm32-mw-mcuboot main")
-    return g
+    target_from_config(data)
+    return data["github"]
+
+def state_target(state):
+    if "target" not in state:
+        # Every pre-upgrade listener was pinned to this one target.
+        return LEGACY_TARGET
+    target=state["target"]
+    require(isinstance(target,dict) and set(target)=={"repository","branch"},
+            "Invalid listener target identity")
+    return Target(target["repository"],target["branch"])
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
@@ -84,12 +132,13 @@ class Http:
             raise LiveError("HTTP transport failure") from None
 
 class GitHub:
-    def __init__(self, access_token, http=None):
+    def __init__(self, access_token, target, http=None):
+        self.target = target
         self.http = http or Http()
         self.headers = {"Accept":"application/vnd.github+json","User-Agent":"secure-firmware-local-listener",
                         "Authorization":"Bearer "+access_token,"X-GitHub-Api-Version":"2022-11-28"}
     def get(self, path, query=None):
-        url="https://api.github.com/repos/"+REPOSITORY+path
+        url="https://api.github.com/repos/"+self.target.repository+path
         if query:
             url+="?"+urlencode(query)
         _,_,body=self.http.request(url,self.headers)
@@ -103,26 +152,34 @@ class GitHub:
     def runs(self, since):
         path="/actions/workflows/"+quote(WORKFLOW,safe="")+"/runs"
         for page in range(1,11):
-            data=self.get(path,{"event":"push","branch":BRANCH,"status":"success",
+            data=self.get(path,{"event":"push","branch":self.target.branch,"status":"success",
                                 "created":">="+since,"per_page":100,"page":page})
+            require(isinstance(data,dict),"Invalid GitHub workflow response")
             runs=data.get("workflow_runs")
-            require(isinstance(runs,list) and data.get("total_count",1001)<=1000,
+            require(isinstance(runs,list) and type(data.get("total_count")) is int and 0<=data["total_count"]<=1000,
                     "Too many or invalid GitHub workflow results; inspect listener state")
             yield from runs
             if len(runs)<100:
                 return
 
-def validate_run(run, expected_sha=None, expected_id=None):
+def same_repo(data, target):
+    return (isinstance(data,dict) and isinstance(data.get("full_name"),str)
+            and data["full_name"].lower()==target.repository)
+
+def validate_run(run, target, expected_sha=None, expected_id=None):
     require(isinstance(run,dict) and type(run.get("id")) is int and run["id"]>0,
             "Invalid workflow run")
     sha=run.get("head_sha")
     require(isinstance(sha,str) and SHA.fullmatch(sha) and
-            run.get("event")=="push" and run.get("head_branch")==BRANCH and
+            run.get("event")=="push" and run.get("head_branch")==target.branch and
             run.get("status")=="completed" and run.get("conclusion")=="success" and
-            run.get("path","").split("@",1)[0]==WORKFLOW_PATH and
-            (run.get("repository") or {}).get("full_name")==REPOSITORY and
-            (run.get("head_repository") or {}).get("full_name")==REPOSITORY,
+            isinstance(run.get("path"),str) and run["path"].split("@",1)[0]==WORKFLOW_PATH and
+            same_repo(run.get("repository"), target) and
+            same_repo(run.get("head_repository"), target),
             "Unexpected repository, branch, event, workflow, revision or conclusion")
+    require(isinstance(run.get("created_at"),str) and
+            re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z",run["created_at"]),
+            "Invalid workflow creation time")
     require(expected_sha is None or expected_sha==sha,"Workflow SHA does not match")
     require(expected_id is None or expected_id==run["id"],"Workflow run ID does not match")
     return sha
@@ -137,7 +194,8 @@ def local_jenkins_url(value):
 DOCKER_JENKINS_URL = "http://jenkins:8080"
 
 class Jenkins:
-    def __init__(self, base, user, access_token, http=None, *, container=False):
+    def __init__(self, base, user, access_token, target, http=None, *, container=False):
+        self.target=target
         if container:
             require(isinstance(base,str) and base.rstrip("/") == DOCKER_JENKINS_URL,
                     "Container listener requires the internal Jenkins service at http://jenkins:8080")
@@ -160,7 +218,7 @@ class Jenkins:
                 data.get("buildable") is True,"Jenkins live job not ready")
 
     def enqueue(self, run_id, sha):
-        body=urlencode({"REPOSITORY":REPOSITORY,"BRANCH":BRANCH,"COMMIT_SHA":sha,
+        body=urlencode({"REPOSITORY":self.target.repository,"BRANCH":self.target.branch,"COMMIT_SHA":sha,
                         "GITHUB_RUN_ID":run_id}).encode()
         status,headers,_=self.http.request(self.base+"/job/"+JOB+"/buildWithParameters",
                            self.headers,method="POST",data=body)

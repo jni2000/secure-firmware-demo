@@ -13,7 +13,10 @@ PDF_PATH = "source/evidence/vulns.pdf"
 class EvidenceTests(unittest.TestCase):
     def setUp(self):
         self.bridge = object.__new__(JenkinsBridge)
-        self.bridge._json = Mock(return_value={"number": 9, "artifacts": [
+        self.bridge.config = Mock(data={"github":{"account":"DemoOrg","repository":"other","branch":"release/v2"}})
+        self.binding = [{"parameters":[{"name":"REPOSITORY","value":"demoorg/other"},
+                                        {"name":"BRANCH","value":"release/v2"}]}]
+        self.bridge._json = Mock(return_value={"number": 9, "actions":self.binding, "artifacts": [
             {"relativePath": JSON_PATH}, {"relativePath": PDF_PATH},
             {"relativePath": "source/secret.json"}]})
         self.bridge._request = Mock(return_value=(200, {}, b'{"test":true}'))
@@ -21,7 +24,7 @@ class EvidenceTests(unittest.TestCase):
     def test_json_and_pdf(self):
         self.assertEqual(self.bridge.live_evidence("9", JSON_PATH),
                          ("vulns.json", "application/json", b'{"test":true}'))
-        self.bridge._json.assert_called_once_with(LIVE_JOB+"/9/api/json?tree=number,artifacts[relativePath]")
+        self.bridge._json.assert_called_once_with(LIVE_JOB+"/9/api/json?tree=number,actions[parameters[name,value]],artifacts[relativePath]")
         self.bridge._request.assert_called_once_with(LIVE_JOB+"/9/artifact/"+JSON_PATH,
                         limit=EVIDENCE_JSON_LIMIT, accept="application/json")
         self.bridge._request.return_value = (200, {}, b"%PDF-1.7\n")
@@ -43,7 +46,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_exact_build_and_membership(self):
         for data in ({"number": 10, "artifacts":[{"relativePath": JSON_PATH}]},
-                     {"number":9, "artifacts":[]}, {"number":9,"artifacts":None}):
+                     {"number":9, "actions":self.binding, "artifacts":[]}, {"number":9,"actions":self.binding,"artifacts":None}):
             self.bridge._json.return_value=data
             with self.assertRaises(EvidenceError) as raised:
                 self.bridge.live_evidence("9",JSON_PATH)

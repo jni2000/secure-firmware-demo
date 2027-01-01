@@ -14,6 +14,8 @@ from listen import poll_once, save
 from prepare import configure, stage
 import run_stage
 
+REPOSITORY=LEGACY_REPOSITORY
+BRANCH=LEGACY_BRANCH
 COMMIT="a"*40
 def run(rid=123,**changes):
     data={"id":rid,"head_sha":COMMIT,"head_branch":BRANCH,"event":"push",
@@ -61,9 +63,9 @@ class LiveTests(unittest.TestCase):
                        {"conclusion":"failure"},{"path":".github/workflows/other.yml"},
                        {"head_repository":{"full_name":"other/repo"}},{"repository":{"full_name":"other/repo"}}):
             with self.subTest(change=change),self.assertRaises(LiveError):
-                validate_run(run(**change))
-        with self.assertRaises(LiveError): validate_run(run(),expected_sha="b"*40)
-        with self.assertRaises(LiveError): validate_run(run(),expected_id=124)
+                validate_run(run(**change),LEGACY_TARGET)
+        with self.assertRaises(LiveError): validate_run(run(),LEGACY_TARGET,expected_sha="b"*40)
+        with self.assertRaises(LiveError): validate_run(run(),LEGACY_TARGET,expected_id=124)
 
     def test_ignore_preinit_runs(self):
         j=FakeJenkins()
@@ -75,11 +77,11 @@ class LiveTests(unittest.TestCase):
             def request(self,url,headers,*,method,data):
                 self.url=url;self.headers=headers;self.method=method;self.data=data
                 return 201,{"Location":"/queue/item/77/"},b""
-        h=HTTP();j=Jenkins("http://127.0.0.1:8080","demo-operator","test-token",http=h)
+        h=HTTP();j=Jenkins("http://127.0.0.1:8080","demo-operator","test-token",LEGACY_TARGET,http=h)
         self.assertEqual(j.enqueue(123,COMMIT),77)
         self.assertEqual(h.url,"http://127.0.0.1:8080/job/secure-firmware-live-release/buildWithParameters")
         self.assertIn(b"COMMIT_SHA="+COMMIT.encode(),h.data)
-        with self.assertRaises(LiveError): Jenkins("http://external.example:8080","u","token",http=h)
+        with self.assertRaises(LiveError): Jenkins("http://external.example:8080","u","token",LEGACY_TARGET,http=h)
 
     def test_configuration_migration_and_scan_only_staging(self):
         p=self.root/"config.json"
@@ -89,9 +91,10 @@ class LiveTests(unittest.TestCase):
         original=p.read_bytes()
         configure(p)
         modified=read_config(p)
-        self.assertEqual(validate_target(modified)["user"],"jni2000")
+        self.assertEqual(validate_target(modified)["user"],"old")
         self.assertEqual({k:v for k,v in modified.items() if k!="github"},{k:v for k,v in data.items() if k!="github"})
-        self.assertEqual(p.with_name("config.json.pre-live-push").read_bytes(),original)
+        self.assertEqual(p.read_bytes(),original)
+        self.assertFalse(p.with_name("config.json.pre-live-push").exists())
         (self.root/"secrets").mkdir()
         for ref in (modified["github"]["api_token_file"],modified["sodiacs"]["vendor_api_key_file"],
                     modified["sodiacs"]["customer_api_key_file"],modified["github"]["ssh_key_file"]):
@@ -104,6 +107,7 @@ class LiveTests(unittest.TestCase):
         self.assertEqual({x.name for x in (staged/"secrets").iterdir()},
                          {"github_actions_read_token","sodiacs_vendor_api_key"})
         self.assertEqual(read_config(staged/"config.json")["live"],{"upload":True,"signing":False})
+        self.assertEqual(target_from_config(read_config(staged/"config.json")),Target("old/old","old"))
 
     def test_checkout_and_sign_bound_to_revision(self):
         source=self.root/"source"
@@ -115,9 +119,9 @@ class LiveTests(unittest.TestCase):
                 if args[0]=="ls-remote":return ("b"*40)+"\trefs/heads/main\n"
                 return None
             git.side_effect=fake
-            run_stage.checkout(COMMIT)
+            run_stage.checkout(COMMIT,LEGACY_TARGET,"test-token")
             self.assertTrue(any("fetch" in call.args and COMMIT in call.args for call in git.call_args_list))
-            with self.assertRaises(LiveError):run_stage.branch_head(COMMIT)
+            with self.assertRaises(LiveError):run_stage.branch_head(COMMIT,LEGACY_TARGET,"test-token")
 
 if __name__=="__main__":
     unittest.main(verbosity=2)

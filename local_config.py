@@ -136,8 +136,17 @@ class Configuration:
         customer=self.secret_path("sodiacs","customer_api_key_file")
         if vendor is None or customer is None or vendor.resolve()==customer.resolve():
             raise ConfigError("SODIACS vendor and customer require separate API key files")
-        if not re.fullmatch(r"[A-Za-z0-9_.-]+",d["github"]["account"]) or not re.fullmatch(r"[A-Za-z0-9_.-]+",d["github"]["repository"]):
-            raise ConfigError("GitHub account and repository must be separate names")
+        g=d["github"]
+        if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}",g["account"]) or
+            not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}",g["repository"]) or
+            g["repository"] in {".",".."}):
+            raise ConfigError("GitHub account and repository must be separate valid names")
+        branch=g["branch"]
+        if (not re.fullmatch(r"[A-Za-z0-9_./-]{1,255}",branch) or branch.startswith("-")
+            or ".." in branch or branch.endswith(".")
+            or not all(part and not part.startswith(".") and not part.endswith(".lock")
+                       for part in branch.split("/"))):
+            raise ConfigError("Invalid Git branch name")
         if d["jenkins"]["job"] not in {"secure-firmware-manual-demo","secure-firmware-live-release"}:
             raise ConfigError("Select one of the two fixed demo Jenkins jobs")
         terminal_url=urlsplit(d["terminal_gateway"]["browser_url"])

@@ -10,7 +10,7 @@ from unittest.mock import Mock
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"integration/live"))
-from common import BRANCH, JOB, REPOSITORY, Jenkins, LiveError, read_config
+from common import LEGACY_BRANCH as BRANCH, JOB, LEGACY_REPOSITORY as REPOSITORY, LEGACY_TARGET, Target, Jenkins, LiveError, read_config
 from listen import poll_cycle, save, state_directory
 from prepare_listener import prepare
 
@@ -45,12 +45,12 @@ class ListenerTests(unittest.TestCase):
             self.record["runs"][str(i)]={"sha":"a"*40,"status":status,"created_at":"2026-12-31T19:00:00Z"}
         save(self.legacy,self.record)
 
-    def test_migrate_exact_bytes_and_only_two_credentials(self):
-        before=self.legacy.read_bytes()
+    def test_migrate_records_and_only_two_credentials(self):
+        before=read_config(self.legacy)
         orig_config=self.config.read_bytes()
         prepare(self.config)
         self.assertFalse(self.legacy.exists())
-        self.assertEqual(self.state.read_bytes(),before)
+        self.assertEqual(read_config(self.state),{**before,"target":LEGACY_TARGET.as_dict()})
         self.assertEqual(self.config.read_bytes(),orig_config)
         self.assertEqual(state_directory(self.config),self.state_dir)
         self.assertEqual({str(p.relative_to(self.credentials)) for p in self.credentials.rglob("*") if p.is_file()},
@@ -82,7 +82,7 @@ class ListenerTests(unittest.TestCase):
             fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
             with self.assertRaisesRegex(LiveError,"Listener is running"):
                 prepare(self.config)
-        self.assertEqual(read_config(self.state),self.record)
+        self.assertEqual(read_config(self.state),{**self.record,"target":LEGACY_TARGET.as_dict()})
 
     def test_existing_state_cannot_be_reset_or_conflicting_copy(self):
         with self.assertRaisesRegex(LiveError,"already initialized"):
@@ -104,14 +104,14 @@ class ListenerTests(unittest.TestCase):
             prepare(self.config,initialize=True)
 
     def test_container_url_pinned_and_host_loopback_unchanged(self):
-        Jenkins("http://jenkins:8080","sodiacs","token",container=True)
-        Jenkins("http://127.0.0.1:8080","sodiacs","token")
+        Jenkins("http://jenkins:8080","sodiacs","token",LEGACY_TARGET,container=True)
+        Jenkins("http://127.0.0.1:8080","sodiacs","token",LEGACY_TARGET)
         for target in ("http://jenkins:8080.evil.example","https://jenkins:8080",
                        "http://external.example:8080","http://127.0.0.1:8080"):
             with self.assertRaises(LiveError):
-                Jenkins(target,"sodiacs","token",container=True)
+                Jenkins(target,"sodiacs","token",LEGACY_TARGET,container=True)
         with self.assertRaises(LiveError):
-            Jenkins("http://jenkins:8080","sodiacs","token")
+            Jenkins("http://jenkins:8080","sodiacs","token",LEGACY_TARGET)
 
     def test_container_readiness_and_submission(self):
         http=Mock()
@@ -121,7 +121,7 @@ class ListenerTests(unittest.TestCase):
             (201,{"Location":"http://jenkins:8080/queue/item/42/"},b""),
             (200,{},b'{"name":"secure-firmware-live-release","buildable":true}'),
         ]
-        j=Jenkins("http://jenkins:8080","sodiacs","token",http=http,container=True)
+        j=Jenkins("http://jenkins:8080","sodiacs","token",LEGACY_TARGET,http=http,container=True)
         gh=Mock()
         gh.runs.side_effect=lambda _:iter([{
             "id":126,"head_sha":"a"*40,"head_branch":BRANCH,"event":"push",
@@ -132,7 +132,7 @@ class ListenerTests(unittest.TestCase):
         state=read_config(self.state)
         self.assertFalse(poll_cycle(gh,j,state,self.state,check_ready=True))
         gh.runs.assert_not_called()
-        self.assertEqual(read_config(self.state),self.record)
+        self.assertEqual(read_config(self.state),{**self.record,"target":LEGACY_TARGET.as_dict()})
         self.assertTrue(poll_cycle(gh,j,state,self.state,check_ready=True))
         self.assertEqual(read_config(self.state)["runs"]["126"]["queue"],42)
         self.assertTrue(poll_cycle(gh,j,read_config(self.state),self.state,check_ready=True))

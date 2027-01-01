@@ -14,7 +14,7 @@ sys.path[:0]=[str(ROOT/"integration/ci"),str(ROOT/"integration/live")]
 from sodiacs_client import APIError, Sodiacs, digest_file
 import vendor_adapter as adapter
 import run_stage
-from common import LiveError, JOB, REPOSITORY, BRANCH
+from common import LiveError, JOB, LEGACY_REPOSITORY as REPOSITORY, LEGACY_BRANCH as BRANCH, LEGACY_TARGET, Target
 
 class PollTests(unittest.TestCase):
     def test_submitted_to_completed(self):
@@ -81,16 +81,17 @@ class ResumeTests(unittest.TestCase):
         self.archive.mkdir(parents=True)
         for name,data in self.receipts.items():
             (self.archive/name).write_text(json.dumps(data))
+        self.write_metadata()
 
     def test_recovery_restores_exact_original_receipts(self):
         with patch.object(run_stage,"SOURCE",self.source):
-            self.assertTrue(run_stage.restore_recovery(self.sha))
+            self.assertTrue(run_stage.restore_recovery(self.sha,LEGACY_TARGET))
         for name in self.receipts:
             self.assertEqual((self.source/"evidence"/name).read_bytes(),(self.archive/name).read_bytes())
 
     def test_resume_downloads_and_preserves_hash_without_upload(self):
         with patch.object(run_stage,"SOURCE",self.source):
-            run_stage.restore_recovery(self.sha)
+            run_stage.restore_recovery(self.sha,LEGACY_TARGET)
         detail={**self.submission,"status":"Completed","files":[self.upload]}
         counts={k:0 for k in ("critical","high","medium","low","unknown","total")}
         summary={**self.submission,"status":"Completed","vulnerabilityCounts":counts}
@@ -119,22 +120,28 @@ class ResumeTests(unittest.TestCase):
         self.upload["checksum"]="1"*64
         for name,data in self.receipts.items():(self.archive/name).write_text(json.dumps(data))
         with patch.object(run_stage,"SOURCE",self.source):
-            run_stage.restore_recovery(self.sha)
+            run_stage.restore_recovery(self.sha,LEGACY_TARGET)
         with patch.object(adapter,"sodiacs_connection") as connection,self.assertRaisesRegex(APIError,"ZIP differs"):
             adapter.resume_scan()
         connection.assert_not_called()
 
     def test_missing_receipt_or_completed_index_cannot_fall_back_to_upload(self):
         (self.archive/"scan-submission.json").unlink()
-        with self.assertRaises(LiveError):run_stage.find_recovery(self.sha,before="4")
+        with self.assertRaises(LiveError):run_stage.find_recovery(self.sha,LEGACY_TARGET,before="4")
         (self.archive/"scan-submission.json").write_text(json.dumps(self.submission))
         (self.archive/"scan-report.json").write_text("{}")
         self.previous_log(b"LIVE_STAGE|SCAN_COMPLETE\nLIVE_STAGE|APPROVED\nLIVE_STAGE|SIGNING\nFinished: FAILURE\n")
-        with self.assertRaisesRegex(LiveError,"Completed scan evidence"):run_stage.find_recovery(self.sha,before="4")
+        with self.assertRaisesRegex(LiveError,"Completed scan evidence"):run_stage.find_recovery(self.sha,LEGACY_TARGET,before="4")
+
+    def write_metadata(self,target=LEGACY_TARGET):
+        params={"COMMIT_SHA":self.sha,"REPOSITORY":target.repository,"BRANCH":target.branch}
+        self_xml="<flow-build>"+"".join(
+            "<hudson.model.StringParameterValue><name>"+k+"</name><value>"+v+
+            "</value></hudson.model.StringParameterValue>" for k,v in params.items())+"</flow-build>"
+        (self.builds/"3/build.xml").write_text(self_xml)
 
     def previous_log(self,raw):
-        (self.builds/"3/build.xml").write_text("<flow-build><hudson.model.StringParameterValue>"
-            "<name>COMMIT_SHA</name><value>"+self.sha+"</value></hudson.model.StringParameterValue></flow-build>")
+        self.write_metadata()
         (self.builds/"3/log").write_bytes(raw)
 
     def test_completed_scan_only_build_can_resume_for_first_signing(self):
@@ -142,9 +149,9 @@ class ResumeTests(unittest.TestCase):
         self.previous_log(b"LIVE_STAGE|SCAN_COMPLETE\nLive stage failed: Signing not opted in; scan evidence retained\nFinished: FAILURE\n")
         with patch.object(run_stage,"SOURCE",self.source):
             with self.assertRaisesRegex(LiveError,"Enable live PRiSM signing"):
-                run_stage.restore_recovery(self.sha)
+                run_stage.restore_recovery(self.sha,LEGACY_TARGET)
             self.assertFalse((self.source/"evidence").exists())
-            self.assertTrue(run_stage.restore_recovery(self.sha,signing_enabled=True))
+            self.assertTrue(run_stage.restore_recovery(self.sha,LEGACY_TARGET,signing_enabled=True))
         self.assertEqual({p.name for p in (self.source/"evidence").iterdir()},set(adapter.RESUME_RECEIPTS))
 
     def test_completed_scan_recovery_refuses_ambiguous_prior_signing(self):
@@ -153,22 +160,32 @@ class ResumeTests(unittest.TestCase):
             with self.subTest(marker=marker):
                 self.previous_log(b"LIVE_STAGE|SCAN_COMPLETE\nLive stage failed: Signing not opted in; scan evidence retained\n"+marker+b"\nFinished: FAILURE\n")
                 with self.assertRaisesRegex(LiveError,"Completed scan evidence"):
-                    run_stage.find_recovery(self.sha,before="4")
+                    run_stage.find_recovery(self.sha,LEGACY_TARGET,before="4")
         self.previous_log(b"LIVE_STAGE|SCAN_COMPLETE\nLive stage failed: Signing not opted in; scan evidence retained\nFinished: FAILURE\n")
         (self.archive.parent/"signing").mkdir()
         with self.assertRaisesRegex(LiveError,"Previous signing evidence"):
-            run_stage.find_recovery(self.sha,before="4")
+            run_stage.find_recovery(self.sha,LEGACY_TARGET,before="4")
 
     def test_new_commit_no_recovery_and_prior_missing_archive_blocks(self):
-        (self.builds/"3/build.xml").write_text("<flow-build><hudson.model.StringParameterValue>"
-            "<name>COMMIT_SHA</name><value>"+self.sha+"</value></hudson.model.StringParameterValue></flow-build>")
-        self.assertIsNone(run_stage.find_recovery("b"*40,before="4"))
+        self.write_metadata()
+        self.assertIsNone(run_stage.find_recovery("b"*40,LEGACY_TARGET,before="4"))
         (self.archive/"package.json").unlink()
-        with self.assertRaisesRegex(LiveError,"no package receipt"):run_stage.find_recovery(self.sha,before="4")
+        with self.assertRaisesRegex(LiveError,"no package receipt"):run_stage.find_recovery(self.sha,LEGACY_TARGET,before="4")
+
+    def test_identical_sha_in_other_repository_or_branch_does_not_resume(self):
+        for other in (Target("other/fork",BRANCH),Target(REPOSITORY,"release/v2")):
+            with self.subTest(target=other):
+                self.assertIsNone(run_stage.find_recovery(self.sha,other,before="4"))
+        # A package receipt from another repo cannot override the trusted
+        # Jenkins build parameters, even if the source SHA matches.
+        self.package["repository"]="other/fork"
+        (self.archive/"package.json").write_text(json.dumps(self.package))
+        with self.assertRaisesRegex(LiveError,"wrong repository/branch/commit"):
+            run_stage.find_recovery(self.sha,LEGACY_TARGET,before="4")
 
     def test_recovery_status_is_read_only(self):
         with patch.object(run_stage,"SOURCE",self.source):
-            run_stage.recovery_status(self.sha)
+            run_stage.recovery_status(self.sha,LEGACY_TARGET)
         self.assertFalse((self.source/"evidence").exists())
 
 if __name__=="__main__":

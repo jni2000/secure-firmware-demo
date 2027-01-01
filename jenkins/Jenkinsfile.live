@@ -10,8 +10,8 @@ pipeline {
     buildDiscarder(logRotator(numToKeepStr: '20', artifactNumToKeepStr: '20'))
   }
   parameters {
-    string(name: 'REPOSITORY', defaultValue: 'jni2000/stm32-mw-mcuboot')
-    string(name: 'BRANCH', defaultValue: 'main')
+    string(name: 'REPOSITORY', defaultValue: '', description: 'Configured github.account/repository (listener fills this)')
+    string(name: 'BRANCH', defaultValue: '', description: 'Configured github.branch (listener fills this)')
     string(name: 'COMMIT_SHA', defaultValue: '')
     string(name: 'GITHUB_RUN_ID', defaultValue: '')
   }
@@ -56,7 +56,7 @@ pipeline {
           if (!(env.APPROVED_SCAN_REPORT_SHA256 ==~ /[0-9a-f]{64}/)) { error('Missing evidence digest') }
           echo 'LIVE_STAGE|WAITING_APPROVAL'
           def reviewer = timeout(time: 45, unit: 'MINUTES') {
-            input message: "Review archived vulnerability PDF/JSON, SBOM and VEX for ${params.COMMIT_SHA}. Scan index SHA-256: ${env.APPROVED_SCAN_REPORT_SHA256}. Approve PRiSM signing only?",
+            input message: "Review archived vulnerability PDF/JSON, SBOM and VEX for ${params.REPOSITORY} · ${params.BRANCH} · ${params.COMMIT_SHA}. Scan index SHA-256: ${env.APPROVED_SCAN_REPORT_SHA256}. Approve PRiSM signing only?",
                   ok: 'Approve signing', submitter: authorized, submitterParameter: 'APPROVER'
           }
           if (reviewer != authorized) { error('Reviewer does not match configured approver') }

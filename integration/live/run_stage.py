@@ -13,47 +13,65 @@ BASE=pathlib.Path(__file__).resolve().parent
 CI=BASE.parent/"ci"
 CONFIG=pathlib.Path(os.environ.get("LIVE_CONFIG_FILE","/opt/firmware-live/config/config.json"))
 SOURCE=pathlib.Path.cwd()/"source"
-URL="https://github.com/"+REPOSITORY+".git"
 GIT_ENV={**os.environ,"GIT_CONFIG_NOSYSTEM":"1","GIT_CONFIG_GLOBAL":"/dev/null",
-         "GIT_TERMINAL_PROMPT":"0","GIT_CONFIG_COUNT":"0"}
+         "GIT_TERMINAL_PROMPT":"0","GIT_CONFIG_COUNT":"0","GIT_CONFIG_SYSTEM":"/dev/null"}
 # Do not inherit git repository overrides from Jenkins or an agent environment.
 for key in ("GIT_DIR","GIT_WORK_TREE","GIT_INDEX_FILE","GIT_OBJECT_DIRECTORY","GIT_ALTERNATE_OBJECT_DIRECTORIES"):
     GIT_ENV.pop(key,None)
+for key in list(GIT_ENV):
+    if key.startswith(("GIT_TRACE","GIT_CONFIG_KEY_","GIT_CONFIG_VALUE_")) or key in {
+            "GIT_CONFIG_PARAMETERS","GIT_CURL_VERBOSE","GIT_ASKPASS","SSH_ASKPASS"}:
+        GIT_ENV.pop(key,None)
 
-def git(*args,cwd=None,output=False):
-    command=["git","-c","core.hooksPath=/dev/null","-c","protocol.file.allow=never",*args]
-    return subprocess.run(command,cwd=cwd,env=GIT_ENV,check=True,text=True,
-                          stdout=subprocess.PIPE if output else None).stdout
+def git(*args,cwd=None,output=False,auth=None):
+    command=["git","-c","core.hooksPath=/dev/null","-c","protocol.file.allow=never",
+             "-c","http.followRedirects=false",*args]
+    env=dict(GIT_ENV)
+    if auth is not None:
+        # The read token is passed only to trusted Git's HTTPS network
+        # operations, never in the clone URL, arguments, repo config or output.
+        env.update(GIT_CONFIG_COUNT="1",GIT_CONFIG_KEY_0="http.https://github.com/.extraHeader",
+                   GIT_CONFIG_VALUE_0="Authorization: Basic "+base64.b64encode(
+                       ("x-access-token:"+auth).encode()).decode())
+    try:
+        return subprocess.run(command,cwd=cwd,env=env,check=True,text=True,
+                              stdout=subprocess.PIPE if output else None,
+                              stderr=subprocess.DEVNULL if auth is not None else None).stdout
+    except subprocess.CalledProcessError:
+        if auth is not None:
+            raise LiveError("GitHub HTTPS checkout or branch check failed; verify repo, token Contents read, and network") from None
+        raise
 
 def context():
-    cfg=read_config(CONFIG); g=validate_target(cfg)
+    cfg=read_config(CONFIG); g=validate_target(cfg); target=target_from_config(cfg)
     sha=os.environ.get("COMMIT_SHA","")
     rid=os.environ.get("GITHUB_RUN_ID","")
-    require(os.environ.get("REPOSITORY")==REPOSITORY and os.environ.get("BRANCH")==BRANCH and
+    require(os.environ.get("REPOSITORY","").lower()==target.repository and os.environ.get("BRANCH")==target.branch and
             SHA.fullmatch(sha) and re.fullmatch(r"[1-9][0-9]{0,18}",rid),"Invalid pipeline parameters")
-    gh=GitHub(token(secret_path(CONFIG,g["api_token_file"])))
-    validate_run(gh.run(int(rid)),sha,int(rid))
+    gh=GitHub(token(secret_path(CONFIG,g["api_token_file"])),target)
+    validate_run(gh.run(int(rid)),target,sha,int(rid))
     return cfg,sha
 
 def verify_checkout(sha):
     require(SOURCE.is_dir() and not SOURCE.is_symlink() and
             git("rev-parse","HEAD",cwd=SOURCE,output=True).strip()==sha,"Source checkout SHA mismatch")
 
-def checkout(sha):
+def checkout(sha,target,auth):
     require(not SOURCE.exists(),"Source workspace already exists")
     git("init",str(SOURCE))
-    git("remote","add","origin",URL,cwd=SOURCE)
-    git("fetch","--no-tags","--depth","1","origin",sha,cwd=SOURCE)
+    git("remote","add","origin",target.clone_url,cwd=SOURCE)
+    git("fetch","--no-tags","--depth","1",target.clone_url,sha,cwd=SOURCE,auth=auth)
     git("checkout","--detach","FETCH_HEAD",cwd=SOURCE)
     verify_checkout(sha)
     for name in ("evidence","signing"):
-        target=SOURCE/name
-        require(not target.exists() and not target.is_symlink(),
+        reserved=SOURCE/name
+        require(not reserved.exists() and not reserved.is_symlink(),
                 "Firmware tree uses a reserved evidence/signing directory")
 
-def branch_head(sha):
-    expected=f"{sha}\trefs/heads/{BRANCH}"
-    actual=git("ls-remote","--heads",URL,"refs/heads/"+BRANCH,output=True).strip()
+def branch_head(sha,target,auth):
+    expected=f"{sha}\trefs/heads/{target.branch}"
+    actual=git("ls-remote","--heads",target.clone_url,"refs/heads/"+target.branch,
+               output=True,auth=auth).strip()
     require(actual==expected,"Branch moved after scan; refuse signing of superseded revision")
 
 RECOVERY_RECEIPTS=("package.json","upload-file.json","scan-submission.json")
@@ -79,7 +97,7 @@ def archive_json(path):
     require(isinstance(data,dict),"Invalid recovery receipt")
     return data
 
-def prior_commit(build,sha):
+def prior_commit(build,sha,target):
     # Default local Jenkins storage: identify an earlier invocation even when
     # artifact archiving failed. Never silently create a duplicate package.
     xml=safe_archive_path(build,"build.xml")
@@ -89,16 +107,28 @@ def prior_commit(build,sha):
         tree=ET.fromstring(xml.read_bytes())
     except (ET.ParseError,OSError):
         raise LiveError("Cannot read prior Jenkins build metadata") from None
-    return any(n.findtext("name")=="COMMIT_SHA" and n.findtext("value")==sha
-               for n in tree.iter() if n.tag.endswith("StringParameterValue"))
+    params={}
+    for node in tree.iter():
+        if node.tag.endswith("StringParameterValue"):
+            name=node.findtext("name")
+            if name in {"COMMIT_SHA","REPOSITORY","BRANCH"}:
+                require(name not in params,"Duplicate prior build binding")
+                params[name]=node.findtext("value")
+    if params.get("COMMIT_SHA")!=sha:
+        return False
+    # Do not infer identity from the commit alone: repositories may share
+    # commits (forks) and branches can point to the same commit.
+    require(isinstance(params.get("REPOSITORY"),str) and isinstance(params.get("BRANCH"),str),
+            "Prior build target missing; reconcile before retrying this commit")
+    return Target(params["REPOSITORY"],params["BRANCH"])==target
 
-def stopped_before_first_signing(build,sha):
+def stopped_before_first_signing(build,sha,target):
     """Allow completed-scan recovery only for the explicit scan-only stop.
 
     Jenkins' local build history is trusted. Unknown, missing, truncated or
     ambiguous history never authorizes a second signing attempt.
     """
-    require(prior_commit(build,sha),"Completed scan build metadata does not match commit")
+    require(prior_commit(build,sha,target),"Completed scan build metadata does not match commit")
     signed=safe_archive_path(build,"archive/source/signing")
     require(not signed.exists(),"Previous signing evidence exists; manual reconciliation required")
     log=safe_archive_path(build,"log")
@@ -121,7 +151,7 @@ def stopped_before_first_signing(build,sha):
                 b"LIVE_STAGE|APPROVED",b"LIVE_STAGE|SIGNING",b"PRISM_EVENT|")),
             "Completed scan evidence already exists; automatic re-signing/re-upload refused")
 
-def find_recovery(sha,before=None):
+def find_recovery(sha,target,before=None):
     require(os.environ.get("JOB_NAME")==JOB,"Recovery requires the local live Jenkins job")
     home=os.environ.get("JENKINS_HOME")
     require(home and pathlib.Path(home).is_absolute(),"Jenkins home is unavailable")
@@ -135,23 +165,21 @@ def find_recovery(sha,before=None):
     for number in numbers:
         build=safe_archive_path(builds,str(number))
         require(build.is_dir(),"Prior Jenkins build directory unavailable")
+        if not prior_commit(build,sha,target):
+            continue
         evidence=safe_archive_path(build,"archive/source/evidence")
         package_path=safe_archive_path(evidence,"package.json")
-        if not package_path.exists():
-            if prior_commit(build,sha):
-                raise LiveError("Earlier build for this commit has no package receipt; reconcile it before retrying")
-            continue
+        require(package_path.exists(),
+                "Earlier build for this target and commit has no package receipt; reconcile it before retrying")
         package=archive_json(package_path)
-        if package.get("commit")!=sha:
-            require(not prior_commit(build,sha),"Prior package receipt does not match build commit")
-            continue
-        require(package.get("repository")==REPOSITORY and package.get("branch")==BRANCH,
-                "Prior package receipt has wrong repository/branch")
+        require(package.get("commit")==sha and isinstance(package.get("repository"),str) and
+                package["repository"].lower()==target.repository and package.get("branch")==target.branch,
+                "Prior package receipt has wrong repository/branch/commit")
         if safe_archive_path(evidence,"scan-report.json").exists():
             # Recover the exact scan only when the earlier run stopped at the
             # scan-only gate before any approval or signing stage. All reports
             # will be downloaded and verified again; approval remains required.
-            stopped_before_first_signing(build,sha)
+            stopped_before_first_signing(build,sha,target)
         receipts={name:archive_bytes(safe_archive_path(evidence,name)) for name in RECOVERY_RECEIPTS}
         submission=archive_json(safe_archive_path(evidence,"scan-submission.json"))
         package_id,scan_id=package.get("id"),submission.get("id")
@@ -162,15 +190,15 @@ def find_recovery(sha,before=None):
         return number,package_id,scan_id,receipts
     return None
 
-def recovery_status(sha):
-    result=find_recovery(sha)
+def recovery_status(sha,target):
+    result=find_recovery(sha,target)
     require(result is not None,"No matching archived recovery receipts; do not retry this failed scan yet")
     number,package_id,scan_id,_=result
     print(f"Recovery available: Jenkins build #{number}, package={package_id}, scan={scan_id}")
 
-def restore_recovery(sha,*,signing_enabled=False):
+def restore_recovery(sha,target,*,signing_enabled=False):
     before=os.environ.get("BUILD_NUMBER","")
-    result=find_recovery(sha,before=before)
+    result=find_recovery(sha,target,before=before)
     if result is None:
         return False
     number,package_id,scan_id,receipts=result
@@ -188,7 +216,8 @@ def restore_recovery(sha,*,signing_enabled=False):
 
 def adapter(action,cfg,sha):
     verify_checkout(sha)
-    env={**GIT_ENV,"REPOSITORY":REPOSITORY,"BRANCH":BRANCH,"COMMIT":sha,
+    target=target_from_config(cfg)
+    env={**GIT_ENV,"REPOSITORY":target.repository,"BRANCH":target.branch,"COMMIT":sha,
          "SODIACS_CONFIG_FILE":str(CONFIG),"PRISM_CONFIG_FILE":str(CONFIG),
          "SODIACS_ENABLE_UPLOAD":"yes" if cfg["live"]["upload"] else "no",
          "PRISM_ENABLE_SIGNING":"yes" if cfg["live"]["signing"] else "no",
@@ -197,13 +226,13 @@ def adapter(action,cfg,sha):
         env.pop(key,None)
     if action=="sign":
         require((CI/"prism_tls.py").is_file(),"PKCS#12 patch not applied")
-        branch_head(sha)
+        branch_head(sha,target,token(secret_path(CONFIG,cfg["github"]["api_token_file"])))
         reviewer=os.environ.get("LIVE_REVIEWER","")
         require(reviewer==cfg["jenkins"]["approver"],"Reviewer does not match configured approver")
         approved=os.environ.get("APPROVED_SCAN_REPORT_SHA256","")
         require(re.fullmatch(r"[0-9a-f]{64}",approved),"Missing approved scan digest")
         env.update(REVIEWER=reviewer,SCAN_REPORT_SHA256=approved)
-    if action=="scan" and restore_recovery(sha,signing_enabled=cfg["live"]["signing"]):
+    if action=="scan" and restore_recovery(sha,target,signing_enabled=cfg["live"]["signing"]):
         action="resume_scan"
     # The Python script is mounted from the trusted demo, never the pushed repo.
     subprocess.run(["/usr/bin/python3","-E","-s",str(CI/"vendor_adapter.py"),action],
@@ -215,7 +244,8 @@ def report_digest(cfg,sha):
     require(report.is_file() and not report.is_symlink() and not report.parent.is_symlink(),
             "No complete scan evidence")
     raw=report.read_bytes(); data=json.loads(raw)
-    require(data.get("repository")==REPOSITORY and data.get("branch")==BRANCH and
+    target=target_from_config(cfg)
+    require(data.get("repository")==target.repository and data.get("branch")==target.branch and
             data.get("commit")==sha and data.get("status")=="COMPLETED" and
             all(type(data.get("counts",{}).get(k)) is int and data["counts"][k]==0 for k in ("critical","high")),
             "Scan policy failed or invalid report binding; review artifacts")
@@ -228,13 +258,13 @@ def main():
     if action=="recovery-status":
         sha=os.environ.get("COMMIT_SHA","")
         require(SHA.fullmatch(sha),"Invalid commit SHA")
-        recovery_status(sha)
+        recovery_status(sha,target_from_config(read_config(CONFIG)))
         return
     cfg,sha=context()
     if action=="preflight":
         require(cfg["live"]["upload"] is True,"Source upload not enabled")
         print("Validated successful push run and exact commit.")
-    elif action=="checkout": checkout(sha)
+    elif action=="checkout": checkout(sha,target_from_config(cfg),token(secret_path(CONFIG,cfg["github"]["api_token_file"])))
     elif action in ("scan","sign"): adapter(action,cfg,sha)
     elif action=="review-digest": report_digest(cfg,sha)
     elif action=="approver": print(cfg["jenkins"]["approver"])

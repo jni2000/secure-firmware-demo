@@ -4,13 +4,13 @@ class N{constructor(){this.value="";this.textContent="";this.disabled=false;this
 function getNode(id){if(!nodes.has(id))nodes.set(id,new N());return nodes.get(id)}
 const document={getElementById:getNode,createElement:()=>new N()};
 const sha="a".repeat(40);
-const config={github:{account:"demo",repository:"own-software",branch:"main"},development:{ssh_user:"developer",ip:"127.0.0.1",ssh_port:22,host_label:"dev"},customer:{ssh_user:"customer",ip:"127.0.0.1",ssh_port:22,host_label:"customer"},terminal_gateway:{enabled:true,browser_url:"http://127.0.0.1:8090"},jenkins:{job:"secure-firmware-manual-demo",token_ready:true,browser_url:"http://127.0.0.1:8080"},release:{}};
+const config={github:{account:"demo-org",repository:"own-software",branch:"release/v2"},development:{ssh_user:"developer",ip:"127.0.0.1",ssh_port:22,host_label:"dev"},customer:{ssh_user:"customer",ip:"127.0.0.1",ssh_port:22,host_label:"customer"},terminal_gateway:{enabled:true,browser_url:"http://127.0.0.1:8090"},jenkins:{job:"secure-firmware-manual-demo",token_ready:true,browser_url:"http://127.0.0.1:8080"},release:{}};
 let published=false,requests=[],liveCompleted=false;
 const fetch=async(url,opts={})=>{
  requests.push({url,opts});
  if(url==="/api/config")return {ok:true,json:async()=>config};
- if(url==="/api/listener/status")return {ok:true,json:async()=>({phase:"listening",github:"ready",jenkins:"ready",interval_seconds:15,last_poll_at:1767225600,recorded_runs:1,skipped_runs:1,events:[{kind:"queued",at:1767225600,run_id:"123",sha,queue:42}]})};
- if(url==="/api/jenkins/live-status")return {ok:true,json:async()=>({build:9,building:!liveCompleted,result:liveCompleted?"FAILURE":null,stage:liveCompleted?"SCAN_COMPLETE":"WAITING_APPROVAL",stage_history:["PUSH_VALIDATED","CHECKOUT_COMPLETE","SCAN_COMPLETE",...(liveCompleted?[]:["WAITING_APPROVAL"])],stop_reason:liveCompleted?"Scan-only mode — signing not enabled":null,commit:sha,github_run_id:"123",build_url:"http://127.0.0.1:8080/job/secure-firmware-live-release/9/",events:[],artifacts:["source/evidence/vulns.pdf"],console:"[Jenkins] Scan complete",notification_ready:false,publication_status:"not_published"})};
+ if(url==="/api/listener/status")return {ok:true,json:async()=>({phase:"listening",repository:"demo-org/own-software",branch:"release/v2",github:"ready",jenkins:"ready",interval_seconds:15,last_poll_at:1767225600,recorded_runs:1,skipped_runs:1,events:[{kind:"queued",at:1767225600,run_id:"123",sha,queue:42}]})};
+ if(url==="/api/jenkins/live-status")return {ok:true,json:async()=>({build:9,repository:"demo-org/own-software",branch:"release/v2",building:!liveCompleted,result:liveCompleted?"FAILURE":null,stage:liveCompleted?"SCAN_COMPLETE":"WAITING_APPROVAL",stage_history:["PUSH_VALIDATED","CHECKOUT_COMPLETE","SCAN_COMPLETE",...(liveCompleted?[]:["WAITING_APPROVAL"])],stop_reason:liveCompleted?"Scan-only mode — signing not enabled":null,commit:sha,github_run_id:"123",build_url:"http://127.0.0.1:8080/job/secure-firmware-live-release/9/",events:[],artifacts:["source/evidence/vulns.pdf"],console:"[Jenkins] Scan complete",notification_ready:false,publication_status:"not_published"})};
  if(url==="/api/jenkins/start"){assert.equal(JSON.parse(opts.body).commit_sha,sha);return {ok:true,json:async()=>({id:"run"})}}
  if(url.includes("/api/jenkins/status"))return {ok:true,json:async()=>published?{commit_sha:sha,status:"SUCCESS",stages:Object.fromEntries(Array.from({length:8},(_,i)=>[i,"COMPLETE"])),notification_ready:true,finished:true,console:"Simulated publication complete",apis:[],build:3}:{commit_sha:sha,status:"WAITING FOR APPROVAL",stages:{0:"COMPLETE",3:"WAITING"},notification_ready:false,finished:false,console:"Awaiting review",apis:[],build:3}};
  throw Error("Unexpected API call: "+url)
@@ -49,6 +49,11 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,"../web/manual.js"),"utf8"),
  assert.equal(getNode("liveOverview").hidden,false);
  assert.equal(getNode("modeLive").attributes["aria-pressed"],"true");
  assert.equal(getNode("listenerBadge").textContent,"Listening");
+ assert.equal(getNode("liveGitHubRepo").textContent,"demo-org/own-software · release/v2");
+ assert.equal(getNode("liveRepoMetric").textContent,"demo-org/own-software · release/v2");
+ assert.equal(getNode("liveRepoLink").href,"https://github.com/demo-org/own-software");
+ assert.equal(getNode("liveBuildGithubLink").href,"https://github.com/demo-org/own-software/actions/runs/123");
+ assert.equal(getNode("liveGithubLink").href,"https://github.com/demo-org/own-software/actions/runs/123");
  assert.match(getNode("listenerLog").textContent,/queue #42/);
  assert.equal(getNode("liveCustomerBadge").textContent,"Not published");
  assert.equal(getNode("notificationBadge").textContent,"Pending");

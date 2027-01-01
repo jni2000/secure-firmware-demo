@@ -30,7 +30,7 @@ class ListenerStatus:
     """Best-effort, bounded status for the dashboard, never authoritative state."""
     def __init__(self, directory, interval, state):
         self.path=directory/"status.json" if directory is not None else None
-        self.data={"version":1,"phase":"starting","github":"unknown","jenkins":"unknown",
+        self.data={"version":1,**state_target(state).as_dict(),"phase":"starting","github":"unknown","jenkins":"unknown",
                    "interval_seconds":interval,"last_poll_at":None,"recorded_runs":len(state["runs"]),
                    "skipped_runs":0,"events":[]}
         self.update(event="started")
@@ -62,12 +62,12 @@ def poll_once(github,jenkins,state,path,status=None):
     # Store intent before sending a non-idempotent Jenkins request. An ambiguous
     # response is NOT retried automatically; reconcile with the Jenkins queue.
     if status: status.update(phase="polling",github="checking")
-    runs=list(github.runs(state["since"]))
+    target=state_target(state)
+    runs=[(run,validate_run(run,target)) for run in github.runs(state["since"])]
     if status: status.update(github="ready",last_poll_at=int(time.time()))
     skipped=0
-    runs.sort(key=lambda r:(r.get("created_at",""),r.get("id",0)))
-    for run in runs:
-        sha=validate_run(run)
+    runs.sort(key=lambda item:(item[0]["created_at"],item[0]["id"]))
+    for run,sha in runs:
         rid=str(run["id"])
         if rid in state["runs"] or run.get("created_at","")<state["since"]:
             skipped+=1
@@ -135,6 +135,7 @@ def main():
     require(15<=a.interval<=3600,"Invalid polling interval")
     config=read_config(a.config)
     g=validate_target(config)
+    target=target_from_config(config)
     j=config["jenkins"]
     require(j["enabled"] is True,"Jenkins is disabled")
     require(not a.container or (a.state_dir is not None and not a.init),
@@ -148,14 +149,16 @@ def main():
         fcntl.flock(stream,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if a.init:
             require(not state_path.exists(),"Listener already initialized; do not reset deduplication state")
-            save(state_path,{"since":now(),"runs":{}})
+            save(state_path,{"since":now(),"runs":{},"target":target.as_dict()})
             print("Listener initialized; only future GitHub runs will trigger builds.")
             return
-        state=read_config(state_path)
-        gh=GitHub(token(secret_path(a.config,g["api_token_file"])))
+        state=read_config(state_path,limit=8*1024*1024)
+        require(state_target(state)==target,
+                "Listener state belongs to another target; run prepare_listener.py --switch-target after stopping the listener")
+        gh=GitHub(token(secret_path(a.config,g["api_token_file"])),target)
         jenkins=Jenkins(j["api_url"] if a.container else j["browser_url"],j["user"],
                         token(secret_path(a.config,j["api_token_file"],"jenkins-secrets")),
-                        container=a.container)
+                        target,container=a.container)
         directory=a.status_dir
         if directory is None and not a.container:
             candidate=a.config.resolve().parent/"listener-status"
@@ -166,7 +169,7 @@ def main():
         def stop(signum,frame):
             raise SystemExit(0)
         signal.signal(signal.SIGTERM,stop)
-        print(f"Listening for successful {REPOSITORY} {BRANCH} push runs since {state['since']}",flush=True)
+        print(f"Listening for successful {target.repository} {target.branch} push runs since {state['since']}",flush=True)
         try:
             while True:
                 try:

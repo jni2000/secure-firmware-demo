@@ -1,4 +1,6 @@
-# Live push-triggered demo: jni2000/stm32-mw-mcuboot (main)
+# Live push-triggered demo: configurable GitHub repository and branch
+
+**For upgrading or switching repositories, see [README-repository-switching.md](../../README-repository-switching.md).** That guide supersedes earlier fixed-target setup instructions.
 
 This is a local, separately named Jenkins pipeline for real SODIACS upload,
 scan, poll and report retrieval, followed by the existing PRiSM signing adapter
@@ -10,7 +12,7 @@ into the public software repository. Never run firmware code with signing creden
 ## Why the outbound listener?
 
 GitHub's hosted Actions runner cannot contact the Ubuntu machine's loopback
-Jenkins endpoint. Because the software repository is public, do not register
+Jenkins endpoint. Whether the software repository is public or private, do not register
 a general-purpose self-hosted Actions runner on this machine. The push workflow
 records an authenticated GitHub workflow run, without vendor or Jenkins secrets.
 The local listener discovers completed successful runs through the GitHub API
@@ -19,8 +21,7 @@ the run ID, repository, branch, workflow, event and exact commit SHA,
 fetches the pushed commit, and runs trusted demo code. Reports/signatures stay
 in local Jenkins artifacts, not public Actions artifacts. The scan uses a Git
 archive of the committed tree, not a build of the firmware; committed gitlinks
-do not include submodule contents. The repository has a .gitmodules file. If
-submodules must be distributed or scanned, define and test a new pinned dependency
+do not include submodule contents. If the selected repository has submodules and they must be distributed or scanned, define and test a new pinned dependency
 archive format before enabling it; do not assume this source ZIP covers them.
 
 ## 1. Configure the existing local demo checkout
@@ -33,9 +34,9 @@ secure-firmware-demo).
     chmod 600 runtime/config.json
     python3 integration/live/prepare.py --configure
 
-This updates only github.account, repository, branch and user:
-jni2000 / stm32-mw-mcuboot / main / jni2000. Other runtime settings are preserved.
-The original is saved in runtime/config.json.pre-live-push (private). The
+Set github.account, repository, branch, user and api_token_file in
+runtime/config.json to the desired target before running this command.
+--configure validates the selection without changing it. The original
 configuration remains in mode simulation for the original dashboard endpoints;
 the live job is separate. Ensure jenkins.enabled is true and
 jenkins.browser_url is the actual loopback Jenkins URL, e.g.
@@ -45,7 +46,7 @@ http://jenkins:8080 api_url in Compose.
 Ensure jenkins.approver is the exact Jenkins reviewer username (not GitHub user ID
 unless it is also the Jenkins account). No approval is automated.
 
-Use a fine-grained GitHub PAT with access to jni2000/stm32-mw-mcuboot and Actions:
+Use a fine-grained GitHub PAT with access to the configured repository and Actions:
 Read, Contents: Read (metadata read is implicit). Store the token in the file
 github.api_token_file references, normally runtime/secrets/github_api_token:
 
@@ -158,14 +159,14 @@ To add the listener to an already-running three-service deployment:
 Set LISTENER_INTERVAL_SECONDS=30 in .env for a 30-second poll interval (allowed
 15–3600 seconds; default 60), and recreate the listener to apply the change.
 
-For token rotation or config changes, stop the listener container, update the
+For token rotation or same-target config changes, stop the listener container, update the
 original runtime/config.json or referenced token files, run
 `python3 integration/live/prepare_listener.py` again (without --init), then
 recreate only the listener to attach the new staged directory:
 
     docker compose -f compose.yaml -f compose.live.yaml up -d --no-deps --force-recreate listener
 
-Preserve runtime/listener-state and its private permissions. Do not remove it
+For a repository or branch switch, follow the root repository-switching guide, including stopping/draining Jenkins, restaging both credential directories, and using --switch-target. Preserve runtime/listener-state and its private permissions. Do not remove it
 or use --init to force repeats. Saved ambiguous submissions must be reconciled
 against Jenkins history/queue before manual retry. The API query remains
 bounded to 1000 runs since init; this is a low-volume demo, not a production
@@ -204,27 +205,27 @@ trigger the live job.
 
 ## 5. Add the sole workflow file to the SOFTWARE repository
 
-In a separate developer checkout of jni2000/stm32-mw-mcuboot on main:
+In a separate developer checkout of the configured software repository on the configured branch:
 
     mkdir -p .github/workflows
     cp /absolute/path/to/secure-firmware-demo/integration/live/secure-firmware-push.yml .github/workflows/secure-firmware-push.yml
     git add .github/workflows/secure-firmware-push.yml
-    git commit -m "Trigger local secure firmware release on main pushes"
-    git push origin main
+    git commit -m "Trigger local secure firmware release on pushes"
+    git push origin HEAD
 
 Replace the path with your actual demo checkout. A push made while you are
-on main triggers one signal for the pushed tip (multiple commits in one push
+on the configured branch triggers one signal for the pushed tip (multiple commits in one push
 have one head SHA). Do NOT install the older push-to-jenkins.yml or
 secure-release.yml in this public repo for this mode; they represent the
 previous hosted-signing design. The new workflow has no repository secrets.
-Keep Actions enabled and main protected/trusted. In Actions you should see
+Keep Actions enabled and the selected branch protected/trusted. The portable workflow can emit signals on any branch; the listener accepts only the configured branch. In Actions you should see
 "Secure firmware push signal". No external Jenkins access is required.
 
 ## 6. Verify end-to-end
 
 - The listener prints the verified GitHub run ID, SHA and Jenkins queue ID.
 - Jenkins starts secure-firmware-live-release; verifies the run, fetches the
-  exact SHA over HTTPS, uses git archive (not untracked edits or .git metadata),
+  exact SHA over authenticated HTTPS (including private repositories), uses git archive (not untracked edits or .git metadata),
   creates/uploads a SODIACS package, checks its checksum, starts the scan,
   polls to completion, downloads vulnerability JSON/PDF, SBOM and VEX, and
   archives these with an evidence index, upload and scan receipts.
@@ -232,7 +233,7 @@ Keep Actions enabled and main protected/trusted. In Actions you should see
   Live push-triggered release panel). The policy still requires zero critical
   and high findings; otherwise the job stops with artifacts saved.
 - With signing enabled, the authorized Jenkins reviewer approves the exact
-  reviewed scan-index SHA-256. A newer main head before signing stops the job.
+  reviewed scan-index SHA-256. A newer configured branch head before signing stops the job.
   The client calls PRiSM signature-over-hash for the SODIACS software checksum
   and report hashes when release.sign_scan_report is true; saves responses.
 - The existing publication gate deliberately fails with PUBLICATION_BLOCKED
@@ -240,7 +241,7 @@ Keep Actions enabled and main protected/trusted. In Actions you should see
   contract are not yet implemented. No actual publication, release notification,
   or customer Git/build activity is inferred.
 - The dashboard remains at http://127.0.0.1:8088. Its new separate live panel
-  polls the latest started live Jenkins build, shows a fixed set of stage
+  polls the latest started live Jenkins build only if it matches the selected repository and branch, shows a fixed set of stage
   statuses and redacted API method/path/status events, and links to Actions,
   Jenkins, and archived reports. It does not display the raw API log or secret
   data. Queue and older build history are available in Jenkins itself. The

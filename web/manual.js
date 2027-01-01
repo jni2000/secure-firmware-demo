@@ -33,8 +33,11 @@
    }
    globalThis.scrollTo?.(0,0);
  }
- const safeStore=()=>{try{sessionStorage.setItem("manual-release",JSON.stringify({run,record,notice,retrieved,built,buildUrl}))}catch{}};
- const safeLoad=()=>{try{return JSON.parse(sessionStorage.getItem("manual-release"))}catch{return null}};
+ const configuredRepo=()=> (cfg.github.account+"/"+cfg.github.repository).toLowerCase();
+ const repoUrl=()=> "https://github.com/"+encodeURIComponent(cfg.github.account)+"/"+encodeURIComponent(cfg.github.repository);
+ const targetKey=()=> "manual-release:"+JSON.stringify([configuredRepo(),cfg.github.branch]);
+ const safeStore=()=>{try{sessionStorage.setItem(targetKey(),JSON.stringify({run,record,notice,retrieved,built,buildUrl}))}catch{}};
+ const safeLoad=()=>{try{return JSON.parse(sessionStorage.getItem(targetKey()))}catch{return null}};
  function toast(text){$("toast").textContent=text;$("toast").classList.add("show");setTimeout(()=>$("toast").classList.remove("show"),3500)}
  function badge(id,text,cls="neutral"){$(id).className="pill "+cls;$(id).textContent=text}
  function safeLink(id,url){$(id).href=url}
@@ -222,6 +225,8 @@
    $("liveCustomerText").textContent=ready?"Verified publication confirmed. Retrieve the released software manually.":blocked?"Verification / publication integration is pending. No customer notification.":"No verified SODIACS publication. Real customer notification remains pending.";
  }
  function showLiveBuild(r){
+   if(r.repository!==configuredRepo()||r.branch!==cfg.github.branch)
+     throw Error("Waiting for a build of the configured repository and branch");
    const finished=!r.building&&r.result;
    const stopped=finished&&r.result!=="SUCCESS";
    const scanOnly=r.stop_reason==="Scan-only mode — signing not enabled";
@@ -237,7 +242,7 @@
    safeLink("liveJenkinsLink",r.build_url);
    safeLink("liveFullConsole",r.build_url+"console");
    $("liveBuildGithubLink").hidden=!r.github_run_id;
-   if(r.github_run_id)safeLink("liveBuildGithubLink","https://github.com/jni2000/stm32-mw-mcuboot/actions/runs/"+r.github_run_id);
+   if(r.github_run_id)safeLink("liveBuildGithubLink",repoUrl()+"/actions/runs/"+r.github_run_id);
    setLog("liveJenkinsConsole",r.console||"Waiting for trusted Jenkins stage markers…");
    showLiveApi(r.events||[],r.event_count??(r.events||[]).length);
    globalThis.EvidenceViewer.render(r);
@@ -249,10 +254,12 @@
    livePollBusy=true;
    try{showLiveBuild(await json("/api/jenkins/live-status"))}
    catch(e){
-     badge("liveJobBadge","Unavailable","waiting");badge("liveWorkflowBadge","Unavailable","waiting");
-     $("livePipelineMetric").textContent="Unavailable";$("livePipelineMetricSub").textContent="Check Jenkins directly";
+     const waiting=e.message==="Waiting for a build of the configured repository and branch";
+     const label=waiting?"Waiting for push":"Unavailable";
+     badge("liveJobBadge",label,"waiting");badge("liveWorkflowBadge",label,"waiting");
+     $("livePipelineMetric").textContent=label;$("livePipelineMetricSub").textContent=waiting?"Selected repository / branch":"Check Jenkins directly";
      $("liveCommitMetric").textContent="—";$("liveJobRef").textContent="No live build available";
-     $("liveJobStage").textContent="Check the live Jenkins job and controller connection.";
+     $("liveJobStage").textContent=waiting?e.message:"Check the live Jenkins job and controller connection.";
      $("liveBuildGithubLink").hidden=true;
      safeLink("liveJenkinsLink",cfg.jenkins.browser_url.replace(/\/$/,"")+"/job/secure-firmware-live-release/");
      safeLink("liveFullConsole",cfg.jenkins.browser_url.replace(/\/$/,"")+"/job/secure-firmware-live-release/");
@@ -263,8 +270,10 @@
  let listenerPollBusy=false;
  function clock(value){return Number.isFinite(value)?new Date(value*1000).toLocaleTimeString():"—"}
  function showListener(r){
+   if(r.repository&&(r.repository!==configuredRepo()||r.branch!==cfg.github.branch))
+     r={phase:"target_mismatch",github:"unknown",jenkins:"unknown",events:[]};
    globalThis.ExecutiveJourney?.listener(r);
-   const labels={starting:"Starting",checking_jenkins:"Checking Jenkins",polling:"Polling",submitting:"Enqueuing",listening:"Listening",waiting_jenkins:"Jenkins unavailable",error:"Poll error",stopped:"Stopped",stale:"Status stale",unavailable:"Unavailable"};
+   const labels={starting:"Starting",checking_jenkins:"Checking Jenkins",polling:"Polling",submitting:"Enqueuing",listening:"Listening",waiting_jenkins:"Jenkins unavailable",error:"Poll error",stopped:"Stopped",stale:"Status stale",target_mismatch:"Target mismatch",unavailable:"Unavailable"};
    const label=labels[r.phase]||"Unavailable",good=["listening","polling","submitting"].includes(r.phase);
    badge("listenerBadge",label,good?"green":r.phase==="error"?"failed":"waiting");
    $("liveListenerMetric").textContent=label;$("liveListenerMetricSub").textContent="Last poll: "+clock(r.last_poll_at);
@@ -278,7 +287,7 @@
    const events=Array.isArray(r.events)?r.events:[];
    setLog("listenerLog",events.length?events.map(e=>[clock(e.at),messages[e.kind]||"Listener event",e.run_id?"run "+e.run_id:"",e.sha?"commit "+e.sha:"",e.queue?"queue #"+e.queue:"",e.http_status?"HTTP "+e.http_status:""].filter(Boolean).join(" · ")).join("\n"):"No listener events available.");
    const recent=events.slice().reverse().find(e=>e.run_id);
-   safeLink("liveGithubLink","https://github.com/jni2000/stm32-mw-mcuboot/actions"+(recent?"/runs/"+recent.run_id:""));
+   safeLink("liveGithubLink",repoUrl()+"/actions"+(recent?"/runs/"+recent.run_id:""));
  }
  async function refreshListener(){
    if(listenerPollBusy||!cfg||viewMode!=="live")return;
@@ -295,7 +304,9 @@
      const g=cfg.github,dev=cfg.development,customer=cfg.customer,base=cfg.terminal_gateway.browser_url;
      $("repoMetric").textContent=g.account+"/"+g.repository+" · "+g.branch;
      $("repoInfo").textContent=g.account+"/"+g.repository+" · "+g.branch;
-     safeLink("repoLink","https://github.com/"+encodeURIComponent(g.account)+"/"+encodeURIComponent(g.repository));
+     $("liveRepoMetric").textContent=g.account+"/"+g.repository+" · "+g.branch;
+     $("liveGitHubRepo").textContent=g.account+"/"+g.repository+" · "+g.branch;
+     safeLink("repoLink",repoUrl());
      $("devProfile").textContent=dev.ssh_user+"@"+dev.ip+":"+dev.ssh_port+" · "+dev.host_label;
      $("customerProfile").textContent=customer.ssh_user+"@"+customer.ip+":"+customer.ssh_port+" · "+customer.host_label;
      if(cfg.terminal_gateway.enabled){
@@ -303,8 +314,8 @@
          const url=base+"/terminal/"+role;$(prefix+"Frame").src=url;safeLink(prefix+"Open",url);
        }
      }
-     safeLink("liveRepoLink","https://github.com/jni2000/stm32-mw-mcuboot");
-     safeLink("liveGithubLink","https://github.com/jni2000/stm32-mw-mcuboot/actions");
+     safeLink("liveRepoLink",repoUrl());
+     safeLink("liveGithubLink",repoUrl()+"/actions");
      safeLink("liveJenkinsLink",cfg.jenkins.browser_url.replace(/\/$/,"")+"/job/secure-firmware-live-release/");
      safeLink("liveFullConsole",cfg.jenkins.browser_url.replace(/\/$/,"")+"/job/secure-firmware-live-release/");
      refreshLive();setInterval(refreshLive,5000);

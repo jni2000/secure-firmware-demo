@@ -26,7 +26,7 @@ from local_config import Configuration, ConfigError
 from jenkins_api import JenkinsBridge, BridgeError, EvidenceError
 from urllib.parse import parse_qs
 
-def listener_status(path=None, now=None):
+def listener_status(path=None, now=None, target=None):
     """Read a bounded, allowlisted snapshot, never the listener credential/state files."""
     path=Path(path or os.environ.get("FIRMWARE_LISTENER_STATUS",
                   str(WEB.parent/"runtime/listener-status/status.json")))
@@ -41,12 +41,17 @@ def listener_status(path=None, now=None):
         data=json.loads(raw)
         if not isinstance(data,dict) or data.get("version")!=1: return unavailable
     except (OSError,ValueError): return unavailable
+    if target is not None:
+        repository,branch=target
+        if data.get("repository")!=repository or data.get("branch")!=branch:
+            return {**unavailable,"phase":"target_mismatch"}
     def choice(value,options,default):
         return value if isinstance(value,str) and value in options else default
     def integer(value,lo=0,hi=2**63-1):
         return value if type(value) is int and lo<=value<=hi else None
     current=int(time.time()) if now is None else now
     result=dict(unavailable)
+    if target is not None: result.update(repository=repository,branch=branch)
     result["interval_seconds"]=integer(data.get("interval_seconds"),15,3600)
     result["updated_at"]=integer(data.get("updated_at"),1,current+15)
     result["last_poll_at"]=integer(data.get("last_poll_at"),1,current+15)
@@ -178,7 +183,8 @@ class DemoHandler(SimpleHTTPRequestHandler):
             try: self._json(self.server.bridge.check())
             except Exception as exc: self._error(exc)
         elif p.path == "/api/listener/status":
-            self._json(listener_status())
+            g=self.server.config.data["github"]
+            self._json(listener_status(target=((g["account"]+"/"+g["repository"]).lower(),g["branch"])))
         elif p.path == "/api/jenkins/live-status":
             try: self._json(self.server.bridge.live_status())
             except Exception as exc: self._error(exc)

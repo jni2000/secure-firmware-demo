@@ -2,12 +2,12 @@ name: Secure firmware push signal
 run-name: Firmware push ${{ github.sha }}
 on:
   push:
-    branches: [main]
+    branches: ['**']
 permissions:
   contents: read
 jobs:
   announce:
-    if: github.repository == 'jni2000/stm32-mw-mcuboot' && github.event.deleted == false
+    if: github.ref_type == 'branch' && github.event.deleted == false
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -19,8 +19,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$REPOSITORY" = jni2000/stm32-mw-mcuboot
-          test "$BRANCH" = main
+          test -n "$REPOSITORY"
+          test -n "$BRANCH"
           [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]
           printf 'Repository: %s\nBranch: %s\nCommit: %s\n' "$REPOSITORY" "$BRANCH" "$COMMIT_SHA"
           echo 'Local Jenkins listener will discover this successful push run.'

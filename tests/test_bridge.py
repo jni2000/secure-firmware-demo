@@ -62,6 +62,7 @@ class FakeJenkins(BaseHTTPRequestHandler):
                            (b"DEMO_STAGE|3|COMPLETE\nDEMO_STAGE|6|COMPLETE\nDEMO_STAGE|7|COMPLETE\nDEMO_API|POST|/releases|201\nDASHBOARD_NOTICE|APPROVED_DEMO_RELEASE|"+(("b"*40 if self.phase=="wrong-sha" else SHA).encode()))))
         elif path=="/job/secure-firmware-live-release/lastBuild/api/json":
             self.send(200,{"number":9,"building":True,"result":None,"actions":[{"parameters":[
+                {"name":"REPOSITORY","value":"jni2000/stm32-mw-mcuboot"},{"name":"BRANCH","value":"main"},
                 {"name":"COMMIT_SHA","value":SHA},{"name":"GITHUB_RUN_ID","value":"123"},
                 {"name":"PRIVATE_TOKEN","value":TOKEN}]}],
                 "artifacts":[{"relativePath":"source/evidence/vulns.pdf"},{"relativePath":"secrets/private.key"}]})

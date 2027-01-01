@@ -82,6 +82,28 @@ class JenkinsBridge:
         info=self._json(self.job+"/api/json?tree=name,buildable")
         return {"connected":True,"job":info.get("name","secure-firmware-manual-demo"),"buildable":bool(info.get("buildable"))}
 
+    def _live_target(self):
+        g=self.config.data["github"]
+        return (g["account"]+"/"+g["repository"]).lower(),g["branch"]
+
+    def _live_params(self,data):
+        # Job metadata is trusted only for this narrow allowlist. Reject
+        # stale/different-target builds before reading console or artifacts.
+        params={}
+        for action in data.get("actions",[]):
+            if not isinstance(action,dict): continue
+            for item in action.get("parameters",[]):
+                if not isinstance(item,dict): continue
+                name=item.get("name")
+                if name in {"REPOSITORY","BRANCH","COMMIT_SHA","GITHUB_RUN_ID"}:
+                    if name in params: raise BridgeError("Duplicate live build parameters")
+                    value=item.get("value")
+                    params[name]=value if isinstance(value,str) else ""
+        repository,branch=self._live_target()
+        if params.get("REPOSITORY","").lower()!=repository or params.get("BRANCH")!=branch:
+            raise EvidenceError("Waiting for a build of the configured repository and branch",409)
+        return params
+
     def live_status(self):
         """Read only the fixed live job. Never return raw logs or parameters."""
         job=LIVE_JOB
@@ -89,11 +111,7 @@ class JenkinsBridge:
         number=data.get("number")
         if type(number) is not int or number<=0:
             raise BridgeError("No live build yet")
-        params={}
-        for action in data.get("actions",[]):
-            for item in action.get("parameters",[]):
-                if item.get("name") in {"COMMIT_SHA","GITHUB_RUN_ID"}:
-                    params[item["name"]]=str(item.get("value",""))
+        params=self._live_params(data)
         sha=params.get("COMMIT_SHA","")
         rid=params.get("GITHUB_RUN_ID","")
         sha=sha if re.fullmatch(r"[0-9a-f]{40}",sha) else ""
@@ -190,6 +208,7 @@ class JenkinsBridge:
         return {"build":number,"building":data.get("building") is True,"result":result,"stage":stage,
                 "stage_history":history,"stop_reason":stop_reason,
                 "commit":sha,"github_run_id":rid,"build_url":url,"artifacts":artifacts,
+                "repository":self._live_target()[0],"branch":self._live_target()[1],
                 "events":events[-event_limit:],"event_count":len(events),"console":"\n".join(visible_console),
                 # Real publication has not been implemented. Never infer a
                 # customer release from scan, signing, a synthetic marker or SUCCESS.
@@ -208,9 +227,10 @@ class JenkinsBridge:
         if not isinstance(path,str) or path not in LIVE_EVIDENCE_PATHS:
             raise EvidenceError("This evidence file is not available for preview",404)
         job=LIVE_JOB+"/"+build
-        data=self._json(job+"/api/json?tree=number,artifacts[relativePath]")
+        data=self._json(job+"/api/json?tree=number,actions[parameters[name,value]],artifacts[relativePath]")
         if not isinstance(data,dict) or type(data.get("number")) is not int or data["number"]!=int(build):
             raise EvidenceError("The selected live build is unavailable",404)
+        self._live_params(data)
         if path not in evidence_paths(data):
             raise EvidenceError("This evidence file is not archived in the selected build",404)
         is_pdf=path.endswith(".pdf")
