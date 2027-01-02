@@ -42,6 +42,42 @@ def git(*args,cwd=None,output=False,auth=None):
             raise LiveError("GitHub HTTPS checkout or branch check failed; verify repo, token Contents read, and network") from None
         raise
 
+def requested_target():
+    return Target(os.environ.get("REPOSITORY",""),os.environ.get("BRANCH",""))
+
+def select_profile(action):
+    global CONFIG
+    root=os.environ.get("LIVE_PROFILE_ROOT")
+    selected=os.environ.get("LIVE_ACTIVE_FILE")
+    if not root and not selected:
+        return None
+    require(root and selected,"Incomplete Jenkins repository profile configuration")
+    pin=pathlib.Path.cwd()/".live-profile.json"
+    if action=="recovery-status":
+        active=read_public_json(selected).get("active")
+        require(isinstance(active,str) and re.fullmatch(r"[0-9a-f]{64}",active),"No active repository")
+        path=pathlib.Path(root)/active/"config.json"
+        data=read_config(path);target=target_from_config(data)
+        require(profile_id(target)==active,"Active profile mismatch")
+        CONFIG=path
+        return None
+    target=requested_target(); pid=profile_id(target)
+    binding={"id":pid,**target.as_dict(),"commit":os.environ.get("COMMIT_SHA",""),
+             "run_id":os.environ.get("GITHUB_RUN_ID","")}
+    path,cfg=profile_config(root,target)
+    if action=="preflight":
+        active=read_public_json(selected)
+        require(active.get("version")==1 and active.get("active")==pid,
+                "Pipeline target is not currently active")
+        require(not pin.exists() and not pin.is_symlink(),"Build profile already pinned")
+        CONFIG=path
+        return pin,binding
+    require(read_config(pin)==binding,"Build profile identity mismatch")
+    # A manual job may race the idle check. Once preflight pins an authorized
+    # target, later stages use that immutable profile, not the new active target.
+    CONFIG=path
+    return None
+
 def context():
     cfg=read_config(CONFIG); g=validate_target(cfg); target=target_from_config(cfg)
     sha=os.environ.get("COMMIT_SHA","")
@@ -255,6 +291,7 @@ def report_digest(cfg,sha):
 def main():
     require(len(sys.argv)==2,"Expected preflight, checkout, scan, review-digest, approver, sign or recovery-status")
     action=sys.argv[1]
+    pin=select_profile(action)
     if action=="recovery-status":
         sha=os.environ.get("COMMIT_SHA","")
         require(SHA.fullmatch(sha),"Invalid commit SHA")
@@ -263,6 +300,10 @@ def main():
     cfg,sha=context()
     if action=="preflight":
         require(cfg["live"]["upload"] is True,"Source upload not enabled")
+        if pin:
+            # Workspace root is trusted; no checked-out code is executed.
+            with os.fdopen(os.open(pin[0],os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as f:
+                json.dump(pin[1],f)
         print("Validated successful push run and exact commit.")
     elif action=="checkout": checkout(sha,target_from_config(cfg),token(secret_path(CONFIG,cfg["github"]["api_token_file"])))
     elif action in ("scan","sign"): adapter(action,cfg,sha)

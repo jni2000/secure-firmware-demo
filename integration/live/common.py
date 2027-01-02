@@ -1,5 +1,7 @@
 """Trusted local helpers. No network destination is taken from GitHub run data."""
 import base64
+import hashlib
+import tempfile
 import json
 import os
 import pathlib
@@ -111,6 +113,71 @@ def state_target(state):
             "Invalid listener target identity")
     return Target(target["repository"],target["branch"])
 
+def profile_id(target):
+    return hashlib.sha256((target.repository+"\n"+target.branch).encode()).hexdigest()
+
+def read_public_json(path, limit=262144):
+    path=pathlib.Path(path)
+    require(path.is_file() and not path.is_symlink() and path.stat().st_size<=limit,
+            "Repository control file missing or invalid")
+    try:
+        data=json.loads(path.read_text())
+    except (OSError,ValueError):
+        raise LiveError("Invalid repository control file") from None
+    require(isinstance(data,dict),"Invalid repository control file")
+    return data
+
+def atomic_control(path,data,mode=0o644):
+    path=pathlib.Path(path)
+    fd,tmp=tempfile.mkstemp(dir=path.parent,prefix=".control-")
+    try:
+        with os.fdopen(fd,"w") as f:
+            os.fchmod(f.fileno(),mode)
+            json.dump(data,f,indent=2);f.write("\n");f.flush();os.fsync(f.fileno())
+        os.replace(tmp,path)
+        fd=os.open(path.parent,os.O_RDONLY)
+        try: os.fsync(fd)
+        finally: os.close(fd)
+    finally:
+        pathlib.Path(tmp).unlink(missing_ok=True)
+
+def profile_catalog(path):
+    data=read_public_json(path)
+    require(data.get("version")==1 and isinstance(data.get("profiles"),list)
+            and len(data["profiles"])<=64,"Invalid profile catalog")
+    result={}
+    for entry in data["profiles"]:
+        require(isinstance(entry,dict) and set(entry)=={"id","repository","branch","signing"},
+                "Invalid profile entry")
+        target=Target(entry["repository"],entry["branch"])
+        pid=profile_id(target)
+        require(entry["id"]==pid and pid not in result and type(entry["signing"]) is bool,
+                "Invalid or duplicate profile identity")
+        result[pid]=entry
+    return result
+
+def profile_config(root,target):
+    folder=pathlib.Path(root)/profile_id(target)
+    require(folder.is_dir() and not folder.is_symlink(),"Repository profile is not staged")
+    path=folder/"config.json"
+    data=read_config(path)
+    require(target_from_config(data)==target,"Repository profile target does not match")
+    return path,data
+
+def select_target_state(old,target,cutoff,*,switch=False):
+    if old is None:
+        return {"target":target.as_dict(),"since":cutoff,"runs":{}},False
+    previous=state_target(old)
+    if previous==target:
+        return {**old,"target":target.as_dict()},False
+    require(switch,"Repository or branch changed; use the explicit target switch procedure")
+    inactive=list(old.get("inactive_targets",[]))
+    incoming=next((item for item in inactive if state_target(item)==target),None)
+    inactive=[item for item in inactive if state_target(item)!=target]
+    inactive.append({"target":previous.as_dict(),"since":old["since"],"runs":old["runs"]})
+    return {"target":target.as_dict(),"since":cutoff,
+            "runs":incoming["runs"] if incoming else {},"inactive_targets":inactive},True
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         raise LiveError("Unexpected HTTP redirect")
@@ -216,6 +283,25 @@ class Jenkins:
             raise LiveError("Invalid Jenkins readiness response") from None
         require(status==200 and isinstance(data,dict) and data.get("name")==JOB and
                 data.get("buildable") is True,"Jenkins live job not ready")
+
+    def ensure_idle(self):
+        # Fail closed if Jenkins does not expose a definitive queue/build state.
+        # Deliberately require the entire controller queue to be empty.
+        status,_,raw=self.http.request(self.base+"/job/"+JOB+"/api/json?tree=name,buildable,inQueue,builds[number,building]",
+                                       self.headers,method="GET",data=None)
+        try: data=json.loads(raw)
+        except ValueError: raise LiveError("Jenkins idle state unavailable") from None
+        require(status==200 and isinstance(data,dict) and data.get("name")==JOB and
+                data.get("buildable") is True and data.get("inQueue") is False and
+                isinstance(data.get("builds"),list) and
+                all(isinstance(b,dict) and b.get("building") is False for b in data["builds"]),
+                "Jenkins job is busy or idle state is unavailable")
+        status,_,raw=self.http.request(self.base+"/queue/api/json?tree=items[id]",
+                                       self.headers,method="GET",data=None)
+        try: data=json.loads(raw)
+        except ValueError: raise LiveError("Jenkins queue state unavailable") from None
+        require(status==200 and isinstance(data,dict) and data.get("items")==[],
+                "Jenkins queue is not empty or unavailable")
 
     def enqueue(self, run_id, sha):
         body=urlencode({"REPOSITORY":self.target.repository,"BRANCH":self.target.branch,"COMMIT_SHA":sha,

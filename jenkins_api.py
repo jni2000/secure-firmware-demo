@@ -1,6 +1,10 @@
 """Narrow server-side Jenkins bridge: only the fixed synthetic job can be started."""
 from __future__ import annotations
 import base64
+import hashlib
+import os
+import pathlib
+import tempfile
 import json
 import re
 import threading
@@ -9,6 +13,7 @@ import uuid
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
+from local_config import ConfigError
 
 class BridgeError(RuntimeError): pass
 
@@ -38,6 +43,81 @@ def evidence_paths(data):
         if isinstance(item,dict) and isinstance(item.get("relativePath"),str)
         and item["relativePath"] in LIVE_EVIDENCE_PATHS
     ))
+
+# Keep public target validation aligned with the trusted listener's Target.
+# This module needs no access to private repository profiles or dedup ledgers.
+def target_info(repository,branch):
+    if not isinstance(repository,str) or not isinstance(branch,str): return None
+    parts=repository.split("/")
+    if (len(parts)!=2 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}",parts[0])
+        or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}",parts[1]) or parts[1] in {".",".."}
+        or not re.fullmatch(r"[A-Za-z0-9_./-]{1,255}",branch) or branch.startswith("-")
+        or ".." in branch or branch.endswith(".") or not all(part and not part.startswith(".")
+           and not part.endswith(".lock") for part in branch.split("/"))):
+        return None
+    repository=repository.lower()
+    return {"id":hashlib.sha256((repository+"\n"+branch).encode()).hexdigest(),
+            "repository":repository,"branch":branch}
+
+def build_params(data):
+    params={}
+    for action in data.get("actions",[]) or []:
+        if not isinstance(action,dict): continue
+        for item in action.get("parameters",[]) or []:
+            if not isinstance(item,dict): continue
+            name=item.get("name")
+            if name in {"REPOSITORY","BRANCH","COMMIT_SHA","GITHUB_RUN_ID"}:
+                if name in params: raise BridgeError("Duplicate live build parameters")
+                value=item.get("value")
+                params[name]=value if isinstance(value,str) else ""
+    return params
+
+def metadata_target(data):
+    params=build_params(data)
+    return target_info(params.get("REPOSITORY"),params.get("BRANCH"))
+
+def read_control(path,limit=262144):
+    p=pathlib.Path(path)
+    if not p.is_file() or p.is_symlink() or p.stat().st_size>limit:
+        raise BridgeError("Repository control files unavailable")
+    try: data=json.loads(p.read_text())
+    except (OSError,ValueError): raise BridgeError("Repository control files unavailable") from None
+    if not isinstance(data,dict): raise BridgeError("Repository control files unavailable")
+    return data
+
+def public_catalog(path):
+    data=read_control(path)
+    if data.get("version")!=1 or not isinstance(data.get("profiles"),list) or len(data["profiles"])>64:
+        raise BridgeError("Repository profile catalog invalid")
+    result={}
+    for entry in data["profiles"]:
+        if not isinstance(entry,dict): raise BridgeError("Repository profile catalog invalid")
+        target=target_info(entry.get("repository"),entry.get("branch"))
+        if not target or target["id"]!=entry.get("id") or target["id"] in result or type(entry.get("signing")) is not bool:
+            raise BridgeError("Repository profile catalog invalid")
+        result[target["id"]]={**target,"signing":entry["signing"]}
+    return result
+
+def activation_status(data):
+    if not isinstance(data,dict): return None
+    rid=data.get("id")
+    status=data.get("status")
+    if not isinstance(rid,str) or not re.fullmatch(r"[0-9a-f]{32}",rid) or status not in ("complete","rejected"):
+        return None
+    messages={
+        "Invalid activation request","Repository is already active",
+        "Activation request expired or active repository changed; try again",
+        "Target profile, branch or GitHub read permissions unavailable",
+        "Jenkins is busy or idle state cannot be verified; try again when idle",
+        "Repository activated; listening for future pushes"
+    }
+    message=data.get("message")
+    return {"id":rid,"status":status,"message":message if isinstance(message,str) and message in messages else "Activation "+status}
+
+def valid_build_number(value):
+    return isinstance(value,str) and re.fullmatch(r"[1-9][0-9]{0,9}",value) and int(value)<=2_147_483_647
+
+BUILD_TREE="number,building,result,timestamp,actions[parameters[name,value]],artifacts[relativePath]"
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -82,36 +162,137 @@ class JenkinsBridge:
         info=self._json(self.job+"/api/json?tree=name,buildable")
         return {"connected":True,"job":info.get("name","secure-firmware-manual-demo"),"buildable":bool(info.get("buildable"))}
 
+    def _control(self):
+        catalog=os.environ.get("LIVE_PROFILE_CATALOG")
+        selection=os.environ.get("LIVE_ACTIVE_FILE")
+        requests=os.environ.get("LIVE_ACTIVATION_REQUEST")
+        if not any((catalog,selection,requests)):
+            g=self.config.data["github"]
+            target=target_info(g["account"]+"/"+g["repository"],g["branch"])
+            if not target: raise BridgeError("Invalid configured target")
+            return target,{},None,False
+        if not all((catalog,selection,requests)):
+            raise BridgeError("Incomplete repository control configuration")
+        entries=public_catalog(catalog)
+        state=read_control(selection)
+        active=entries.get(state.get("active"))
+        if state.get("version")!=1 or active is None:
+            raise BridgeError("Active repository profile unavailable")
+        result=activation_status(state.get("activation"))
+        # The dashboard can write only a bounded request in a dedicated mount.
+        # The listener alone publishes the accepted or rejected result.
+        try:
+            pending=read_control(requests,8192)
+            if (isinstance(pending.get("id"),str) and re.fullmatch(r"[0-9a-f]{32}",pending["id"])
+                and (not result or result["id"]!=pending["id"])
+                and type(pending.get("created")) is int
+                and 0<=int(time.time())-pending["created"]<=180
+                and pending.get("from")==active["id"] and pending.get("target") in entries):
+                result={"id":pending["id"],"status":"pending","message":"Waiting for listener to verify and activate repository"}
+        except (BridgeError,OSError,TypeError): pass
+        return active,entries,result,True
+
     def _live_target(self):
-        g=self.config.data["github"]
-        return (g["account"]+"/"+g["repository"]).lower(),g["branch"]
+        active,_,_,_=self._control()
+        return active["repository"],active["branch"]
 
-    def _live_params(self,data):
-        # Job metadata is trusted only for this narrow allowlist. Reject
-        # stale/different-target builds before reading console or artifacts.
-        params={}
-        for action in data.get("actions",[]):
-            if not isinstance(action,dict): continue
-            for item in action.get("parameters",[]):
-                if not isinstance(item,dict): continue
-                name=item.get("name")
-                if name in {"REPOSITORY","BRANCH","COMMIT_SHA","GITHUB_RUN_ID"}:
-                    if name in params: raise BridgeError("Duplicate live build parameters")
-                    value=item.get("value")
-                    params[name]=value if isinstance(value,str) else ""
-        repository,branch=self._live_target()
-        if params.get("REPOSITORY","").lower()!=repository or params.get("BRANCH")!=branch:
+    def _live_params(self,data,target_id=None):
+        params=build_params(data)
+        info=target_info(params.get("REPOSITORY"),params.get("BRANCH"))
+        if target_id is None:
+            active,_,_,_=self._control()
+            target_id=active["id"]
+        if not info or info["id"]!=target_id:
             raise EvidenceError("Waiting for a build of the configured repository and branch",409)
-        return params
+        return params,info
 
-    def live_status(self):
-        """Read only the fixed live job. Never return raw logs or parameters."""
+    def _retained_builds(self):
+        data=self._json(LIVE_JOB+"/api/json?tree=builds[number,building,result,timestamp,actions[parameters[name,value]]]")
+        items=data.get("builds",[]) if isinstance(data,dict) else []
+        if not isinstance(items,list): raise BridgeError("Invalid build history response")
+        result=[]
+        for item in items[:100]:
+            if not isinstance(item,dict) or type(item.get("number")) is not int or not 0<item["number"]<=2_147_483_647: continue
+            try: target=metadata_target(item);params=build_params(item)
+            except BridgeError: continue
+            if not target: continue
+            sha=params.get("COMMIT_SHA","")
+            status=item.get("result")
+            result.append({**target,"number":item["number"],"building":item.get("building") is True,
+                           "result":status if isinstance(status,str) and status in {"SUCCESS","FAILURE","ABORTED","UNSTABLE","NOT_BUILT"} else None,
+                           "commit":sha if re.fullmatch(r"[0-9a-f]{40}",sha) else "",
+                           "timestamp":item.get("timestamp") if type(item.get("timestamp")) is int and 0<item["timestamp"]<2**53 else None})
+        return sorted(result,key=lambda b:b["number"],reverse=True)
+
+    def repositories(self):
+        active,entries,activation,enabled=self._control()
+        targets={pid:{**entry,"provisioned":True,"builds":[]} for pid,entry in entries.items()}
+        targets.setdefault(active["id"],{**active,"provisioned":False,"builds":[]})
+        error=None
+        try: builds=self._retained_builds()
+        except (BridgeError,ConfigError,OSError,ValueError,KeyError,TypeError):
+            builds=[];error="Jenkins build history unavailable"
+        for build in builds:
+            pid=build["id"]
+            info={k:build[k] for k in ("id","repository","branch")}
+            row=targets.setdefault(pid,{**info,"provisioned":False,"builds":[]})
+            row["builds"].append({k:build[k] for k in ("number","building","result","commit","timestamp")})
+        return {"active":active,"targets":list(targets.values()),"activation":activation,
+                "activation_enabled":enabled,"history_error":error}
+
+    def request_activation(self,target_id,from_id):
+        if not all(isinstance(x,str) and re.fullmatch(r"[0-9a-f]{64}",x) for x in (target_id,from_id)):
+            raise EvidenceError("Invalid repository selection")
+        with self.lock:
+            active,entries,activation,enabled=self._control()
+            if not enabled: raise EvidenceError("Repository activation overlay is not enabled",409)
+            if from_id!=active["id"]: raise EvidenceError("Active repository changed; refresh and confirm again",409)
+            if target_id not in entries or target_id==from_id:
+                raise EvidenceError("Select a different provisioned repository",409)
+            if activation and activation["status"]=="pending":
+                raise EvidenceError("An activation request is already pending",409)
+            request={"id":uuid.uuid4().hex,"from":from_id,"target":target_id,"created":int(time.time())}
+            path=pathlib.Path(os.environ["LIVE_ACTIVATION_REQUEST"])
+            fd,tmp=tempfile.mkstemp(dir=path.parent,prefix=".request-")
+            try:
+                with os.fdopen(fd,"w") as f:
+                    os.fchmod(f.fileno(),0o600)
+                    json.dump(request,f);f.flush();os.fsync(f.fileno())
+                os.replace(tmp,path)
+            finally: pathlib.Path(tmp).unlink(missing_ok=True)
+            return {"id":request["id"],"status":"pending"}
+
+    def live_status(self,build=None,target_id=None):
+        """Read a retained build of an exact target, or follow the active target."""
         job=LIVE_JOB
-        data=self._json(job+"/lastBuild/api/json?tree=number,building,result,actions[parameters[name,value]],artifacts[relativePath]")
+        if target_id is not None and (not isinstance(target_id,str) or not re.fullmatch(r"[0-9a-f]{64}",target_id)):
+            raise EvidenceError("Invalid repository selection")
+        if build is not None:
+            if target_id is None or not valid_build_number(build):
+                raise EvidenceError("Specify an exact build and repository")
+            data=self._json(job+"/"+build+"/api/json?tree="+BUILD_TREE)
+            if type(data.get("number")) is not int or data["number"]!=int(build):
+                raise EvidenceError("Build is unavailable",404)
+        else:
+            expected=target_id
+            if expected is None: expected=self._control()[0]["id"]
+            data=None
+            # Preserve the cheap live poll on the most recent build.
+            try:
+                candidate=self._json(job+"/lastBuild/api/json?tree="+BUILD_TREE)
+                info=metadata_target(candidate)
+                if info and info["id"]==expected: data=candidate
+            except BridgeError: pass
+            if data is None:
+                match=next((b for b in self._retained_builds() if b["id"]==expected),None)
+                if not match: raise EvidenceError("Waiting for a build of the configured repository and branch",409)
+                data=self._json(job+"/"+str(match["number"])+"/api/json?tree="+BUILD_TREE)
+                if data.get("number")!=match["number"]: raise EvidenceError("Build is unavailable",404)
+            target_id=expected
         number=data.get("number")
-        if type(number) is not int or number<=0:
+        if type(number) is not int or not 0<number<=2_147_483_647:
             raise BridgeError("No live build yet")
-        params=self._live_params(data)
+        params,info=self._live_params(data,target_id)
         sha=params.get("COMMIT_SHA","")
         rid=params.get("GITHUB_RUN_ID","")
         sha=sha if re.fullmatch(r"[0-9a-f]{40}",sha) else ""
@@ -208,21 +389,21 @@ class JenkinsBridge:
         return {"build":number,"building":data.get("building") is True,"result":result,"stage":stage,
                 "stage_history":history,"stop_reason":stop_reason,
                 "commit":sha,"github_run_id":rid,"build_url":url,"artifacts":artifacts,
-                "repository":self._live_target()[0],"branch":self._live_target()[1],
+                "repository":info["repository"],"branch":info["branch"],"target_id":info["id"],
                 "events":events[-event_limit:],"event_count":len(events),"console":"\n".join(visible_console),
                 # Real publication has not been implemented. Never infer a
                 # customer release from scan, signing, a synthetic marker or SUCCESS.
                 "publication_status":"blocked" if stage=="PUBLICATION_BLOCKED" else "not_published",
                 "notification_ready":False}
 
-    def live_evidence(self, build, path):
+    def live_evidence(self, build, path, target_id=None):
         """Read one archived JSON/PDF belonging to an exact live job build.
 
         All credentials stay in the existing server-side Jenkins bridge.
         Revalidate membership against the selected build before requesting
         artifact bytes, and reject HTML, redirects and over-limit responses.
         """
-        if not isinstance(build,str) or re.fullmatch(r"[1-9][0-9]{0,9}",build) is None or int(build)>2_147_483_647:
+        if not valid_build_number(build):
             raise EvidenceError("Invalid live build number")
         if not isinstance(path,str) or path not in LIVE_EVIDENCE_PATHS:
             raise EvidenceError("This evidence file is not available for preview",404)
@@ -230,7 +411,9 @@ class JenkinsBridge:
         data=self._json(job+"/api/json?tree=number,actions[parameters[name,value]],artifacts[relativePath]")
         if not isinstance(data,dict) or type(data.get("number")) is not int or data["number"]!=int(build):
             raise EvidenceError("The selected live build is unavailable",404)
-        self._live_params(data)
+        if target_id is not None and (not isinstance(target_id,str) or not re.fullmatch(r"[0-9a-f]{64}",target_id)):
+            raise EvidenceError("Invalid repository selection")
+        self._live_params(data,target_id)
         if path not in evidence_paths(data):
             raise EvidenceError("This evidence file is not archived in the selected build",404)
         is_pdf=path.endswith(".pdf")

@@ -6,6 +6,13 @@ live pipeline and dashboard patches, including the evidence popup and compact
 listener panel, are installed. The target software repository is distinct from
 the trusted `secure-firmware-demo` repository.
 
+**New optional dashboard repository switching:** If you have installed
+`secure-firmware-dashboard-repositories.patch`, see
+[README-dashboard-repositories.md](README-dashboard-repositories.md). The manual
+switching instructions below apply only when the profile activation overlay is
+not in use. Do not run the manual target-switch procedure while using the
+profile overlay.
+
 ## What changes with this upgrade
 
 Edit the existing `github` section in **runtime/config.json**. There are no

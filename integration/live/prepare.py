@@ -18,7 +18,7 @@ def configure(path):
     target=target_from_config(data)
     print(f"Configured target: {target.repository} ({target.branch})")
 
-def stage(path, enable_upload, enable_signing):
+def stage(path, enable_upload, enable_signing, *, dest=None):
     data=read_config(path); g=validate_target(data)
     require(enable_upload,"Explicit --enable-upload required before sending source externally")
     if enable_signing:
@@ -26,10 +26,10 @@ def stage(path, enable_upload, enable_signing):
                 "Apply and configure the preceding PRiSM PKCS#12 patch first")
         require((pathlib.Path(__file__).resolve().parent.parent/"ci/prism_tls.py").is_file(),
                 "Missing PRiSM PKCS#12 client implementation")
-    dest=path.parent/"live-credentials"
+    dest=pathlib.Path(dest) if dest is not None else path.parent/"live-credentials"
     require(not dest.exists() and not dest.is_symlink(),
             "Staged directory exists; stop live builds and remove it before restaging")
-    folder=pathlib.Path(tempfile.mkdtemp(dir=path.parent,prefix=".live-credentials-"))
+    folder=pathlib.Path(tempfile.mkdtemp(dir=dest.parent,prefix=".live-credentials-"))
     try:
         (folder/"secrets").mkdir(mode=0o700)
         def copy(ref,name,private=True):

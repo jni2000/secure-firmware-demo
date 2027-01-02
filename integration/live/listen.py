@@ -119,6 +119,85 @@ def poll_cycle(github,jenkins,state,path,*,check_ready=False,status=None):
     poll_once(github,jenkins,state,path,status)
     return True
 
+class ProfileController:
+    """Single listener owns active target and the atomic dedup ledger.
+    Dashboard submits intent only; no credentials or Docker access are exposed."""
+    def __init__(self, root, catalog, selection, requests):
+        self.root=pathlib.Path(root)
+        self.catalog=pathlib.Path(catalog)
+        self.selection=pathlib.Path(selection)
+        self.requests=pathlib.Path(requests)
+        self.last=None
+        if self.selection.exists():
+            old=read_public_json(self.selection)
+            result=old.get("activation")
+            if isinstance(result,dict) and isinstance(result.get("id"),str) and re.fullmatch(r"[0-9a-f]{32}",result["id"]):
+                self.last=result
+
+    def github(self,target):
+        entries=profile_catalog(self.catalog)
+        require(profile_id(target) in entries,"Selected target is not provisioned")
+        path,cfg=profile_config(self.root,target)
+        return GitHub(token(secret_path(path,cfg["github"]["api_token_file"])),target)
+
+    def publish(self,state):
+        atomic_control(self.selection,{"version":1,"active":profile_id(state_target(state)),"activation":self.last})
+
+    def request(self):
+        if not self.requests.exists(): return None
+        return read_public_json(self.requests,8192)
+
+    def handle(self,state,state_path,jenkins):
+        try: request=self.request()
+        except (LiveError,OSError): return None
+        if not request: return None
+        rid=request.get("id")
+        if (not isinstance(rid,str) or not re.fullmatch(r"[0-9a-f]{32}",rid)
+                or (self.last and self.last.get("id")==rid)): return None
+        active=profile_id(state_target(state))
+        selected=request.get("target")
+        stamp=request.get("created")
+        def finish(status,message):
+            self.last={"id":rid,"status":status,"message":message}
+            self.publish(state)
+        if (set(request)!={"id","from","target","created"} or type(stamp) is not int
+                or not isinstance(selected,str) or not re.fullmatch(r"[0-9a-f]{64}",selected)
+                or not isinstance(request.get("from"),str)):
+            finish("rejected","Invalid activation request");return None
+        if selected==active:
+            finish("complete","Repository is already active");return None
+        if request["from"]!=active or not 0<=int(time.time())-stamp<=180:
+            finish("rejected","Activation request expired or active repository changed; try again");return None
+        try:
+            entries=profile_catalog(self.catalog)
+            require(selected in entries,"Repository is not provisioned")
+            entry=entries[selected]
+            target=Target(entry["repository"],entry["branch"])
+            new_gh=self.github(target)
+            # Read-only authorization / branch checks before committing a switch.
+            # A workflow may be installed on the target afterwards.
+            branch=new_gh.get("/branches/"+quote(target.branch,safe=""))
+            require(isinstance(branch,dict) and branch.get("name")==target.branch,"Target branch is unavailable")
+            actions=new_gh.get("/actions/workflows",{"per_page":1})
+            require(isinstance(actions,dict) and isinstance(actions.get("workflows"),list),
+                    "GitHub Actions read access unavailable")
+        except (LiveError,KeyError,OSError,ValueError):
+            finish("rejected","Target profile, branch or GitHub read permissions unavailable");return None
+        try:
+            jenkins.ensure_idle()
+        except (LiveError,OSError,ValueError):
+            finish("rejected","Jenkins is busy or idle state cannot be verified; try again when idle");return None
+        new_state,changed=select_target_state(state,target,now(),switch=True)
+        require(changed,"Activation did not change target")
+        # Commit the ledger first. If publishing the public selection fails,
+        # stop the listener; restart reconstructs it from the authoritative ledger.
+        save(state_path,new_state)
+        self.last={"id":rid,"status":"complete","message":"Repository activated; listening for future pushes"}
+        self.publish(new_state)
+        print(f"Activated {target.repository} {target.branch}; previous histories preserved.",flush=True)
+        return new_state,new_gh,target
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config",type=pathlib.Path,default=pathlib.Path("runtime/config.json"))
@@ -132,6 +211,13 @@ def main():
                         help="Existing dedicated dashboard status directory")
     parser.add_argument("--interval",type=int,default=60)
     a=parser.parse_args()
+    profile_root=os.environ.get("LIVE_PROFILE_ROOT")
+    profile_catalog_path=os.environ.get("LIVE_PROFILE_CATALOG")
+    profile_selection=os.environ.get("LIVE_ACTIVE_FILE")
+    profile_requests=os.environ.get("LIVE_ACTIVATION_REQUEST")
+    profiles=bool(profile_root or profile_catalog_path or profile_selection or profile_requests)
+    require(not profiles or (a.container and all((profile_root,profile_catalog_path,profile_selection,profile_requests))),
+            "Profile mode requires the four Compose profile mounts")
     require(15<=a.interval<=3600,"Invalid polling interval")
     config=read_config(a.config)
     g=validate_target(config)
@@ -153,9 +239,16 @@ def main():
             print("Listener initialized; only future GitHub runs will trigger builds.")
             return
         state=read_config(state_path,limit=8*1024*1024)
-        require(state_target(state)==target,
-                "Listener state belongs to another target; run prepare_listener.py --switch-target after stopping the listener")
-        gh=GitHub(token(secret_path(a.config,g["api_token_file"])),target)
+        controller=None
+        if profiles:
+            controller=ProfileController(profile_root,profile_catalog_path,profile_selection,profile_requests)
+            target=state_target(state)
+            gh=controller.github(target)
+            controller.publish(state)
+        else:
+            require(state_target(state)==target,
+                    "Listener state belongs to another target; run prepare_listener.py --switch-target after stopping the listener")
+            gh=GitHub(token(secret_path(a.config,g["api_token_file"])),target)
         jenkins=Jenkins(j["api_url"] if a.container else j["browser_url"],j["user"],
                         token(secret_path(a.config,j["api_token_file"],"jenkins-secrets")),
                         target,container=a.container)
@@ -171,7 +264,21 @@ def main():
         signal.signal(signal.SIGTERM,stop)
         print(f"Listening for successful {target.repository} {target.branch} push runs since {state['since']}",flush=True)
         try:
+            next_poll=0
             while True:
+                if controller:
+                    outcome=controller.handle(state,state_path,jenkins)
+                    if outcome:
+                        status.update("stopped",phase="stopped")
+                        state,gh,target=outcome
+                        # There is one controller and one live Jenkins job.
+                        # Only its push target changes; its API credentials do not.
+                        jenkins.target=target
+                        status=ListenerStatus(directory,a.interval,state)
+                        next_poll=0
+                    if time.monotonic()<next_poll:
+                        time.sleep(min(2,max(0.1,next_poll-time.monotonic())))
+                        continue
                 try:
                     ready=poll_cycle(gh,jenkins,state,state_path,check_ready=a.container,status=status)
                     if a.once and not ready:
@@ -182,7 +289,8 @@ def main():
                                   github="unavailable" if status.data["github"]=="checking" else status.data["github"])
                     if a.once: raise
                 if a.once: return
-                time.sleep(a.interval)
+                if controller: next_poll=time.monotonic()+a.interval
+                else: time.sleep(a.interval)
         finally:
             status.update("stopped",phase="stopped")
 

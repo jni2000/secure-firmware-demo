@@ -5,6 +5,14 @@
  let cfg=null,run=null,record=null,busy=false,live=false,notice=false,retrieved=false,built=false,poll=null,buildUrl=null;
  const shaPattern=/^[0-9a-f]{40}$/;
  let viewMode="live";
+ let repositoryData=null,repositoryChoice="active",buildChoice="",catalogError="",activationRequest=null;
+ let selectionEpoch=0,refreshing=false,refreshAgain=false,repoOptionKey="",buildOptionKey="";
+ const historical=()=>repositoryChoice!=="active";
+ const currentTarget=()=>repositoryChoice==="active"
+   ?repositoryData?.active||(cfg?{repository:(cfg.github.account+"/"+cfg.github.repository).toLowerCase(),branch:cfg.github.branch}:null)
+   :repositoryData?.targets.find(t=>t.id===repositoryChoice)||null;
+ const liveRepoUrl=()=> "https://github.com/"+(currentTarget()?.repository||configuredRepo()).split("/").map(encodeURIComponent).join("/");
+ const targetLabel=t=>t?t.repository+" · "+t.branch:"Unavailable";
  const liveViews=["liveOverview","live-github","live-release","liveCustomerNotice","liveCustomerHint"];
  const simViews=["simulationOverview","github","simulationPipeline","notificationIndicator","customerHint","simulationCustomerForm","simulationCustomerFooter"];
  function setView(mode){
@@ -13,7 +21,8 @@
    for(const id of simViews)$(id).hidden=viewMode!=="simulation";
    $("modeLive").setAttribute("aria-pressed",String(viewMode==="live"));
    $("modeSimulation").setAttribute("aria-pressed",String(viewMode==="simulation"));
-   $("viewBadge").textContent=viewMode==="live"?"Live · real SSH":"Simulation · real SSH";
+   $("repositoryBar").hidden=viewMode!=="live";
+   $("viewBadge").textContent=viewMode==="live"?(historical()?"History · read-only":"Live · real SSH"):"Simulation · real SSH";
    $("navGitHub").href=viewMode==="live"?"#live-github":"#github";
    $("navGitHub").textContent=viewMode==="live"?"GitHub + listener":"GitHub push";
    $("navJenkins").href=viewMode==="live"?"#live-release":"#jenkins";
@@ -44,6 +53,119 @@
  async function json(path,options={}){
    const r=await fetch(path,{...options,cache:"no-store"}),data=await r.json();
    if(!r.ok)throw Error(data.error||"Local request failed");return data;
+ }
+ function option(value,label){
+   const el=document.createElement("option");el.value=value;el.textContent=label;return el;
+ }
+ function renderRepositoryControls(){
+   if(!cfg)return;
+   const active=repositoryData?.active||{repository:configuredRepo(),branch:cfg.github.branch};
+   const selected=currentTarget();
+   $("activeRepositoryLabel").textContent=targetLabel(active);
+   $("repositoryModeBadge").textContent=historical()?"Historical review · read-only":"Live · following active";
+   $("repositoryModeBadge").setAttribute("data-mode",historical()?"history":"live");
+   $("viewBadge").textContent=viewMode==="simulation"?"Simulation · real SSH":historical()?"History · read-only":"Live · real SSH";
+   const targets=repositoryData?.targets||[];
+   const repoOptions=[["active","Follow active · "+targetLabel(active)],...targets.map(t=>[t.id,targetLabel(t)+(t.id===active.id?" (active)":"")])];
+   const key=JSON.stringify(repoOptions);
+   if(key!==repoOptionKey){repoOptionKey=key;$("repositorySelect").replaceChildren(...repoOptions.map(x=>option(...x)))}
+   $("repositorySelect").value=repositoryChoice;
+   const builds=targets.find(t=>t.id===selected?.id)?.builds||[];
+   const buildOptions=[["",historical()?"Latest retained build":"Latest release (follow active)"],...builds.map(b=>[
+     String(b.number),"#"+b.number+" · "+(b.building?"Running":b.result||"Recorded")+(b.commit?" · "+b.commit.slice(0,10):"")
+   ])];
+   // Keep a manually selected build visible if retention removes it; the
+   // exact-build endpoint will report that it is unavailable, never substitute.
+   if(buildChoice&&!buildOptions.some(x=>x[0]===buildChoice))buildOptions.push([buildChoice,"#"+buildChoice+" · unavailable"]);
+   const bkey=JSON.stringify(buildOptions);
+   if(bkey!==buildOptionKey){buildOptionKey=bkey;$("repositoryBuild").replaceChildren(...buildOptions.map(x=>option(...x)))}
+   $("repositoryBuild").value=buildChoice;
+   const activation=repositoryData?.activation;
+   const provisioned=targets.find(t=>t.id===selected?.id)?.provisioned===true;
+   $("activateRepository").disabled=!!catalogError||!repositoryData?.activation_enabled||!provisioned
+      ||selected?.id===active.id||activation?.status==="pending"||!!activationRequest;
+   const note=activationRequest?"Activation requested; waiting for listener confirmation":
+      activation?.message||catalogError||repositoryData?.history_error||
+      (historical()?(provisioned?"Viewing history does not activate this repository.":"Viewing history only; provision credentials locally to activate."):
+        repositoryData?.activation_enabled?"Select a repository to review its history or request activation.":"Read-only history available; activation profiles are not enabled.");
+   $("repositoryStatus").textContent=note;
+   $("liveRepoMetric").textContent=$("liveGitHubRepo").textContent=targetLabel(selected);
+   safeLink("liveRepoLink",liveRepoUrl());
+   $("liveCrumb").textContent="Workspace / Secure software / "+(historical()?"Historical release":"Live release");
+   $("liveOverviewMode").textContent=historical()?"HISTORICAL RELEASE · READ-ONLY":"LIVE RELEASE";
+   $("liveOverviewDescription").textContent=historical()?"Review retained Jenkins builds, API events and archived evidence. The active listener is unchanged.":"Push code in the developer terminal and monitor the actual release pipeline.";
+   $("liveProgressHeading").textContent=historical()?"Historical release progression":"Live release progression";
+   $("liveJenkinsHeading").textContent=historical()?"Jenkins controller — history":"Jenkins controller — live";
+   $("liveAPIHeading").textContent=historical()?"API activity — history":"API activity — live";
+   $("liveCustomerHeading").textContent=historical()?"Historical customer release":"Live customer release";
+   $("liveCustomerHint").textContent=historical()?"Historical review does not authorize a customer download or build. Both terminals remain manual.":"Use your own Git and build commands. The real customer notification remains pending until verified publication.";
+ }
+ function clearReleaseView(){
+   selectionEpoch++;
+   globalThis.ExecutiveJourney?.reset(historical());
+   paintLiveProgress(null);renderPublication(null);
+   badge("liveJobBadge","Loading","neutral");badge("liveWorkflowBadge","Loading","neutral");
+   $("liveCommitMetric").textContent="—";
+   $("livePipelineMetric").textContent="Loading";$("livePipelineMetricSub").textContent="Selected repository / branch";
+   $("liveJobRef").textContent="Loading selected release";$("liveJobStage").textContent="Waiting for selected build";
+   $("liveBuildGithubLink").hidden=true;
+   const jobUrl=cfg.jenkins.browser_url.replace(/\/$/,"")+"/job/secure-firmware-live-release/";
+   safeLink("liveJenkinsLink",jobUrl);safeLink("liveFullConsole",jobUrl);
+   setLog("liveJenkinsConsole","Loading selected build…");showLiveApi();globalThis.EvidenceViewer.clear("Loading selected build…");
+   safeLink("liveGithubLink",liveRepoUrl()+"/actions");
+   showListener({phase:historical()?"history":"starting",github:"unknown",jenkins:"unknown",events:[]});
+ }
+ async function refreshRepositories(){
+   const oldTarget=currentTarget(),oldChoice=repositoryChoice;
+   try{
+     const data=await json("/api/repositories");
+     if(!data?.active||!Array.isArray(data.targets))throw Error("Repository catalog unavailable");
+     repositoryData=data;catalogError="";
+     if(activationRequest){
+       const result=data.activation;
+       if(result?.id===activationRequest.id&&result.status!=="pending"){
+         if(result.status==="complete"&&data.active.id===activationRequest.target&&repositoryChoice===activationRequest.target){
+           repositoryChoice="active";buildChoice="";
+         }
+         activationRequest=null;
+       }else if(Date.now()-activationRequest.created>185000){
+         catalogError="Activation confirmation timed out; check the listener before retrying.";activationRequest=null;
+       }
+     }
+     if(repositoryChoice!=="active"&&!data.targets.some(t=>t.id===repositoryChoice)){
+       // Preserve the selected identity if a retention policy removed its
+       // last build. Never substitute another project's links or evidence.
+       if(oldTarget&&oldTarget.id===repositoryChoice)data.targets.push({...oldTarget,provisioned:false,builds:[]});
+       catalogError="Selected repository is no longer in retained history. Choose Follow active or another repository.";
+     }
+   }catch(e){catalogError="Repository history unavailable; activation disabled."}
+   const selected=currentTarget();
+   if(oldChoice!==repositoryChoice||oldTarget?.repository!==selected?.repository||oldTarget?.branch!==selected?.branch)
+     clearReleaseView();
+   renderRepositoryControls();
+ }
+ function selectRepository(value){
+   if(value!=="active"&&!repositoryData?.targets.some(t=>t.id===value))return;
+   repositoryChoice=value;buildChoice="";clearReleaseView();renderRepositoryControls();return refreshLive();
+ }
+ function selectBuild(value){
+   if(value&&(!/^[1-9][0-9]{0,9}$/.test(value)||!currentTarget()?.id))return;
+   if(value&&repositoryChoice==="active")repositoryChoice=currentTarget().id;
+   buildChoice=value;clearReleaseView();renderRepositoryControls();return refreshLive();
+ }
+ async function activateSelected(){
+   const selected=currentTarget(),active=repositoryData?.active;
+   if($("activateRepository").disabled||!selected||!active||selected.id===active.id)return;
+   const target=repositoryData.targets.find(t=>t.id===selected.id);
+   if(!target?.provisioned||!confirm("Activate "+targetLabel(selected)+" ("+(target.signing?"signing enabled":"scan only")+")? Jenkins must be idle. Only future pushes will trigger uploads. Browsing history does not require activation."))return;
+   $("activateRepository").disabled=true;
+   try{
+     const result=await json("/api/repositories/activate",{method:"POST",headers:{"Content-Type":"application/json"},
+       body:JSON.stringify({target:selected.id,from:active.id})});
+     activationRequest={id:result.id,target:selected.id,created:Date.now()};
+     renderRepositoryControls();
+   }catch(e){catalogError=e.message;renderRepositoryControls();return;}
+   return refreshLive();
  }
  function stageData(){
    const statuses={...(record?.stages||{})};
@@ -225,7 +347,8 @@
    $("liveCustomerText").textContent=ready?"Verified publication confirmed. Retrieve the released software manually.":blocked?"Verification / publication integration is pending. No customer notification.":"No verified SODIACS publication. Real customer notification remains pending.";
  }
  function showLiveBuild(r){
-   if(r.repository!==configuredRepo()||r.branch!==cfg.github.branch)
+   const selected=currentTarget();
+   if(!selected||r.repository!==selected.repository||r.branch!==selected.branch||(buildChoice&&String(r.build)!==buildChoice))
      throw Error("Waiting for a build of the configured repository and branch");
    const finished=!r.building&&r.result;
    const stopped=finished&&r.result!=="SUCCESS";
@@ -242,38 +365,43 @@
    safeLink("liveJenkinsLink",r.build_url);
    safeLink("liveFullConsole",r.build_url+"console");
    $("liveBuildGithubLink").hidden=!r.github_run_id;
-   if(r.github_run_id)safeLink("liveBuildGithubLink",repoUrl()+"/actions/runs/"+r.github_run_id);
+   if(r.github_run_id)safeLink("liveBuildGithubLink",liveRepoUrl()+"/actions/runs/"+r.github_run_id);
    setLog("liveJenkinsConsole",r.console||"Waiting for trusted Jenkins stage markers…");
    showLiveApi(r.events||[],r.event_count??(r.events||[]).length);
    globalThis.EvidenceViewer.render(r);
    paintLiveProgress(r);renderPublication(r);globalThis.ExecutiveJourney?.build(r);
  }
- let livePollBusy=false;
  async function refreshLiveJob(){
-   if(livePollBusy||!cfg||viewMode!=="live")return;
-   livePollBusy=true;
-   try{showLiveBuild(await json("/api/jenkins/live-status"))}
-   catch(e){
+   if(!cfg||viewMode!=="live")return;
+   const epoch=selectionEpoch,selected=currentTarget(),inHistory=historical();
+   try{
+     if(!selected)throw Error("Selected repository is unavailable");
+     const path="/api/jenkins/live-status"+(inHistory?"?target="+encodeURIComponent(selected.id)+(buildChoice?"&build="+encodeURIComponent(buildChoice):""):"");
+     const r=await json(path);
+     if(epoch!==selectionEpoch||viewMode!=="live")return;
+     showLiveBuild(r);
+   }catch(e){
+     if(epoch!==selectionEpoch||viewMode!=="live")return;
      const waiting=e.message==="Waiting for a build of the configured repository and branch";
-     const label=waiting?"Waiting for push":"Unavailable";
+     const label=waiting?(inHistory?"No retained build":"Waiting for push"):"Unavailable";
      badge("liveJobBadge",label,"waiting");badge("liveWorkflowBadge",label,"waiting");
-     $("livePipelineMetric").textContent=label;$("livePipelineMetricSub").textContent=waiting?"Selected repository / branch":"Check Jenkins directly";
-     $("liveCommitMetric").textContent="—";$("liveJobRef").textContent="No live build available";
-     $("liveJobStage").textContent=waiting?e.message:"Check the live Jenkins job and controller connection.";
+     $("livePipelineMetric").textContent=label;$("livePipelineMetricSub").textContent=inHistory?"Retained Jenkins history":waiting?"Selected repository / branch":"Check Jenkins directly";
+     $("liveCommitMetric").textContent="—";$("liveJobRef").textContent=inHistory?"No selected build available":"No live build available";
+     $("liveJobStage").textContent=inHistory?"No matching retained build available. Check Jenkins history.":waiting?e.message:"Check the live Jenkins job and controller connection.";
      $("liveBuildGithubLink").hidden=true;
-     safeLink("liveJenkinsLink",cfg.jenkins.browser_url.replace(/\/$/,"")+"/job/secure-firmware-live-release/");
-     safeLink("liveFullConsole",cfg.jenkins.browser_url.replace(/\/$/,"")+"/job/secure-firmware-live-release/");
-     setLog("liveJenkinsConsole","Live Jenkins console unavailable.");showLiveApi();globalThis.EvidenceViewer.clear("No current report links.");
+     const jobUrl=cfg.jenkins.browser_url.replace(/\/$/,"")+"/job/secure-firmware-live-release/";
+     safeLink("liveJenkinsLink",jobUrl);safeLink("liveFullConsole",jobUrl);
+     setLog("liveJenkinsConsole","Selected Jenkins console unavailable.");showLiveApi();globalThis.EvidenceViewer.clear("No current report links.");
      paintLiveProgress(null);renderPublication(null);globalThis.ExecutiveJourney?.unavailable();
-   }finally{livePollBusy=false}
+   }
  }
- let listenerPollBusy=false;
  function clock(value){return Number.isFinite(value)?new Date(value*1000).toLocaleTimeString():"—"}
  function showListener(r){
-   if(r.repository&&(r.repository!==configuredRepo()||r.branch!==cfg.github.branch))
+   const selected=currentTarget();
+   if(r.repository&&(!selected||r.repository!==selected.repository||r.branch!==selected.branch))
      r={phase:"target_mismatch",github:"unknown",jenkins:"unknown",events:[]};
    globalThis.ExecutiveJourney?.listener(r);
-   const labels={starting:"Starting",checking_jenkins:"Checking Jenkins",polling:"Polling",submitting:"Enqueuing",listening:"Listening",waiting_jenkins:"Jenkins unavailable",error:"Poll error",stopped:"Stopped",stale:"Status stale",target_mismatch:"Target mismatch",unavailable:"Unavailable"};
+   const labels={history:"History view",starting:"Starting",checking_jenkins:"Checking Jenkins",polling:"Polling",submitting:"Enqueuing",listening:"Listening",waiting_jenkins:"Jenkins unavailable",error:"Poll error",stopped:"Stopped",stale:"Status stale",target_mismatch:"Target mismatch",unavailable:"Unavailable"};
    const label=labels[r.phase]||"Unavailable",good=["listening","polling","submitting"].includes(r.phase);
    badge("listenerBadge",label,good?"green":r.phase==="error"?"failed":"waiting");
    $("liveListenerMetric").textContent=label;$("liveListenerMetricSub").textContent="Last poll: "+clock(r.last_poll_at);
@@ -285,18 +413,29 @@
    $("listenerLastPoll").textContent="Last GitHub poll: "+clock(r.last_poll_at);
    const messages={started:"Listener started",jenkins_ready:"Jenkins live job ready",jenkins_unavailable:"Jenkins unavailable — no run consumed",run_detected:"New successful GitHub push run",queued:"Jenkins queue accepted",needs_reconciliation:"Submission requires reconciliation — not retried",poll_error:"Poll failed — inspect listener logs",stopped:"Listener stopped"};
    const events=Array.isArray(r.events)?r.events:[];
-   setLog("listenerLog",events.length?events.map(e=>[clock(e.at),messages[e.kind]||"Listener event",e.run_id?"run "+e.run_id:"",e.sha?"commit "+e.sha:"",e.queue?"queue #"+e.queue:"",e.http_status?"HTTP "+e.http_status:""].filter(Boolean).join(" · ")).join("\n"):"No listener events available.");
+   setLog("listenerLog",r.phase==="history"?"Read-only history. Live listener continues monitoring the active repository shown above.":events.length?events.map(e=>[clock(e.at),messages[e.kind]||"Listener event",e.run_id?"run "+e.run_id:"",e.sha?"commit "+e.sha:"",e.queue?"queue #"+e.queue:"",e.http_status?"HTTP "+e.http_status:""].filter(Boolean).join(" · ")).join("\n"):"No listener events available.");
    const recent=events.slice().reverse().find(e=>e.run_id);
-   safeLink("liveGithubLink",repoUrl()+"/actions"+(recent?"/runs/"+recent.run_id:""));
+   safeLink("liveGithubLink",liveRepoUrl()+"/actions"+(recent?"/runs/"+recent.run_id:""));
  }
  async function refreshListener(){
-   if(listenerPollBusy||!cfg||viewMode!=="live")return;
-   listenerPollBusy=true;
-   try{showListener(await json("/api/listener/status"))}
-   catch(e){showListener({phase:"unavailable",github:"unknown",jenkins:"unknown",events:[]})}
-   finally{listenerPollBusy=false}
+   if(!cfg||viewMode!=="live")return;
+   if(historical()){showListener({phase:"history",github:"unknown",jenkins:"unknown",events:[]});return;}
+   const epoch=selectionEpoch;
+   try{
+     const result=await json("/api/listener/status");
+     if(epoch===selectionEpoch&&viewMode==="live")showListener(result);
+   }catch(e){if(epoch===selectionEpoch&&viewMode==="live")showListener({phase:"unavailable",github:"unknown",jenkins:"unknown",events:[]})}
  }
- async function refreshLive(){await Promise.all([refreshListener(),refreshLiveJob()])}
+ async function refreshLive(){
+   if(!cfg||viewMode!=="live")return;
+   if(refreshing){refreshAgain=true;return;}
+   refreshing=true;
+   try{await refreshRepositories();await Promise.all([refreshListener(),refreshLiveJob()]);}
+   finally{
+     refreshing=false;
+     if(refreshAgain){refreshAgain=false;return refreshLive();}
+   }
+ }
  async function init(){
    setPresentation(false);render();paintLiveProgress(null);
    try{
@@ -304,8 +443,7 @@
      const g=cfg.github,dev=cfg.development,customer=cfg.customer,base=cfg.terminal_gateway.browser_url;
      $("repoMetric").textContent=g.account+"/"+g.repository+" · "+g.branch;
      $("repoInfo").textContent=g.account+"/"+g.repository+" · "+g.branch;
-     $("liveRepoMetric").textContent=g.account+"/"+g.repository+" · "+g.branch;
-     $("liveGitHubRepo").textContent=g.account+"/"+g.repository+" · "+g.branch;
+     renderRepositoryControls();
      safeLink("repoLink",repoUrl());
      $("devProfile").textContent=dev.ssh_user+"@"+dev.ip+":"+dev.ssh_port+" · "+dev.host_label;
      $("customerProfile").textContent=customer.ssh_user+"@"+customer.ip+":"+customer.ssh_port+" · "+customer.host_label;
@@ -314,8 +452,8 @@
          const url=base+"/terminal/"+role;$(prefix+"Frame").src=url;safeLink(prefix+"Open",url);
        }
      }
-     safeLink("liveRepoLink",repoUrl());
-     safeLink("liveGithubLink",repoUrl()+"/actions");
+     safeLink("liveRepoLink",liveRepoUrl());
+     safeLink("liveGithubLink",liveRepoUrl()+"/actions");
      safeLink("liveJenkinsLink",cfg.jenkins.browser_url.replace(/\/$/,"")+"/job/secure-firmware-live-release/");
      safeLink("liveFullConsole",cfg.jenkins.browser_url.replace(/\/$/,"")+"/job/secure-firmware-live-release/");
      refreshLive();setInterval(refreshLive,5000);
@@ -331,13 +469,16 @@
      render();
    }catch(e){toast("Configuration failed: "+e.message);badge("jenkinsBadge","Config unavailable","failed");globalThis.ExecutiveJourney?.unavailable()}
  }
+ $("repositorySelect").onchange=()=>selectRepository($("repositorySelect").value);
+ $("repositoryBuild").onchange=()=>selectBuild($("repositoryBuild").value);
+ $("activateRepository").onclick=activateSelected;
  $("showDetails").onclick=()=>setPresentation($("technicalView").hidden);
  $("modeLive").onclick=()=>setView("live");$("modeSimulation").onclick=()=>setView("simulation");$("refreshLive").onclick=refreshLive;
  $("pushedSha").addEventListener("input",render);$("retrievedSha").addEventListener("input",render);
  $("startJenkins").onclick=start;$("checkJenkins").onclick=check;$("refreshJenkins").onclick=refresh;$("resetTracking").onclick=reset;
  $("markRetrieved").onclick=()=>{if(notice&&$("retrievedSha").value.trim().toLowerCase()===record.commit_sha){retrieved=true;safeStore();render();toast("Manual customer Git retrieval reported")}};
  $("markBuilt").onclick=()=>{if(retrieved&&notice&&!built){built=true;record.manual_build_evidence=$("buildEvidence").value.trim();safeStore();render();toast("Manual customer build reported complete")}};
- $("configButton").onclick=()=>{if(!cfg)return;const pre=document.createElement("pre");pre.className="json";pre.textContent=JSON.stringify({github:cfg.github,development:cfg.development,customer:cfg.customer,terminal_gateway:cfg.terminal_gateway,jenkins:cfg.jenkins,release:cfg.release},null,2);$("modalBody").replaceChildren(pre);$("modal").classList.remove("hidden")};
+ $("configButton").onclick=()=>{if(!cfg)return;const pre=document.createElement("pre");pre.className="json";pre.textContent=JSON.stringify({github_master_config:cfg.github,active_live_repository:repositoryData?.active||null,selected_view_repository:currentTarget(),development:cfg.development,customer:cfg.customer,terminal_gateway:cfg.terminal_gateway,jenkins:cfg.jenkins,release:cfg.release},null,2);$("modalBody").replaceChildren(pre);$("modal").classList.remove("hidden")};
  $("closeModal").onclick=()=> $("modal").classList.add("hidden");
  init();
 })();

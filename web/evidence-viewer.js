@@ -28,7 +28,7 @@
     const dialog=$("evidenceModal");
     if(dialog.open)dialog.close();
   }
-  async function open(build,path,buildUrl,trigger){
+  async function open(build,path,buildUrl,trigger,repository,branch,targetId){
     const name=path.split("/").pop();
     const expected=name.endsWith(".pdf")?"application/pdf":"application/json";
     const dialog=$("evidenceModal");
@@ -36,14 +36,14 @@
     const request={controller:new AbortController(),trigger};
     active=request;
     $("evidenceTitle").textContent=name;
-    $("evidenceMeta").textContent="Jenkins live build #"+build+" · Archived evidence";
+    $("evidenceMeta").textContent=(repository?repository+" · "+branch+" · ":"")+"Jenkins build #"+build+" · Archived evidence";
     const original=buildUrl+"artifact/"+path.split("/").map(encodeURIComponent).join("/");
     $("evidenceOriginal").href=original;
     status("Loading archived evidence…");
     if(!dialog.open)dialog.showModal();
     $("closeEvidence").focus();
     try{
-      const endpoint="/api/jenkins/live-evidence?build="+encodeURIComponent(String(build))+"&path="+encodeURIComponent(path);
+      const endpoint="/api/jenkins/live-evidence?build="+encodeURIComponent(String(build))+"&path="+encodeURIComponent(path)+(targetId?"&target="+encodeURIComponent(targetId):"");
       const response=await fetch(endpoint,{cache:"no-store",signal:request.controller.signal});
       if(!response.ok){
         let message="Unable to load archived evidence.";
@@ -92,7 +92,7 @@
   }
   function render(r){
     const paths=Array.isArray(r.artifacts)?r.artifacts:[];
-    const key=JSON.stringify([r.build,r.build_url,paths]);
+    const key=JSON.stringify([r.target_id,r.build,r.build_url,paths]);
     if(listKey===key)return;
     listKey=key;
     const container=$("liveReports");
@@ -102,7 +102,7 @@
       button.type="button";button.className="textbtn evidence-link";
       button.textContent=path.split("/").pop();
       button.setAttribute("aria-haspopup","dialog");
-      button.onclick=()=>open(r.build,path,r.build_url,button);
+      button.onclick=()=>open(r.build,path,r.build_url,button,r.repository,r.branch,r.target_id);
       return button;
     }));
   }

@@ -213,17 +213,21 @@
     if(states.every(v=>v==="complete")) return "complete";
     return ["active","failed","blocked","waiting","unknown"].find(v=>states.includes(v))||"pending";
   }
-  let lastBuild=null, lastListener=null, availability="connecting", lastUpdated=null;
+  let lastBuild=null, lastListener=null, availability="connecting", lastUpdated=null, history=false;
   const get=id=>globalThis.document?.getElementById(id);
   function setText(id,text){const e=get(id);if(e&&e.textContent!==text)e.textContent=text;}
   function setState(id,state){const e=get(id);if(e&&e.getAttribute("data-state")!==state)e.setAttribute("data-state",state);}
   function draw() {
     if (!get("executiveView")) return;
     const m=derive(lastBuild,lastListener,availability);
-    setText("execConnection",m.connection);setState("execLiveDot",m.dot);
+    setText("execConnection",history?"Historical release · read-only":m.connection);
+    setText("execCurrentLabel",history?"Selected release":"Current release");
+    setState("execLiveDot",history?"idle":m.dot);
     const current=get("execCurrent");
     if(current.getAttribute("data-tone")!==m.tone)current.setAttribute("data-tone",m.tone);
-    setText("execStatus",m.status);setText("execMessage",m.message);setText("execRelease",m.release);
+    setText("execStatus",history&&!lastBuild?"No retained release selected":m.status);
+    setText("execMessage",history&&!lastBuild?"Select an available Jenkins build to review previous activity.":m.message);
+    setText("execRelease",m.release);
     const total=m.milestones.length;
     setText("execCount",m.done+" of "+total+" complete");
     get("execProgress").setAttribute("aria-valuemax",String(total));
@@ -244,10 +248,12 @@
       }
       setState("execPhase"+i,phaseState(group.map(stage=>stage.state)));
     });
-    setText("execUpdated",lastUpdated?"Last confirmed "+lastUpdated.toLocaleTimeString()+" · refresh every 5s":"Live refresh every 5s");
+    setText("execUpdated",history?"Read-only review · retained Jenkins history":
+      lastUpdated?"Last confirmed "+lastUpdated.toLocaleTimeString()+" · refresh every 5s":"Live refresh every 5s");
   }
   const api={
     derive,phaseState,
+    reset(isHistory=false){lastBuild=null;lastListener=null;availability="connecting";lastUpdated=null;history=isHistory;draw();},
     build(value){lastBuild=value;availability="available";lastUpdated=new Date();draw();},
     listener(value){lastListener=value;draw();},
     unavailable(){availability="unavailable";draw();},

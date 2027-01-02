@@ -1,0 +1,64 @@
+# Optional profile activation overlay. Provision profiles on the trusted host
+# before use. No container receives the Docker socket or the original secrets.
+services:
+  dashboard:
+    environment:
+      LIVE_PROFILE_CATALOG: /repo-catalog/catalog.json
+      LIVE_ACTIVE_FILE: /repo-selection/active.json
+      LIVE_ACTIVATION_REQUEST: /repo-requests/request.json
+    volumes:
+      - type: bind
+        source: ./runtime/repositories/catalog
+        target: /repo-catalog
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./runtime/repositories/selection
+        target: /repo-selection
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./runtime/repositories/requests
+        target: /repo-requests
+        bind: {create_host_path: false}
+  jenkins:
+    environment:
+      LIVE_PROFILE_ROOT: /repo-profiles
+      LIVE_ACTIVE_FILE: /repo-selection/active.json
+    volumes:
+      - type: bind
+        source: ./runtime/repositories/jenkins
+        target: /repo-profiles
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./runtime/repositories/selection
+        target: /repo-selection
+        read_only: true
+        bind: {create_host_path: false}
+  listener:
+    environment:
+      LIVE_PROFILE_ROOT: /repo-profiles
+      LIVE_PROFILE_CATALOG: /repo-catalog/catalog.json
+      LIVE_ACTIVE_FILE: /repo-selection/active.json
+      LIVE_ACTIVATION_REQUEST: /repo-requests/request.json
+    volumes:
+      - type: bind
+        source: ./runtime/repositories/listener
+        target: /repo-profiles
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./runtime/repositories/catalog
+        target: /repo-catalog
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./runtime/repositories/selection
+        target: /repo-selection
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./runtime/repositories/requests
+        target: /repo-requests
+        read_only: true
+        bind: {create_host_path: false}

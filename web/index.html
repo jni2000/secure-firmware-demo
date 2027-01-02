@@ -1,6 +1,15 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="SODIACS secure software distribution dashboard"><title>PKI Center™ | SODIACS® Software Security and Distribution</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="manual.css"><link rel="stylesheet" href="live-dashboard.css"><link rel="stylesheet" href="executive.css"></head>
 <body>
 <header class="topbar"><div class="brand"><div class="brand-logo"><img src="vistance-logo-white.webp" alt="Vistance Networks" width="2048" height="1600"></div><div><b class="brand-name">PKI Center™ <span class="brand-divider" aria-hidden="true">|</span> SODIACS® Software Security and Distribution</b><small>Secure release workflow</small></div></div><div class="topright"><div id="technicalControls" hidden><span class="demo-pill" id="viewBadge">Live · real SSH</span><div class="mode-switch" role="group" aria-label="Workflow view"><button id="modeLive" type="button" aria-pressed="true">Live</button><button id="modeSimulation" type="button" aria-pressed="false">Simulation</button></div><button id="configButton" class="secondary">Configuration</button></div><button id="showDetails" class="exec-details-button" type="button" aria-controls="technicalView" aria-expanded="false">Show details</button></div></header>
+<section class="repository-bar" id="repositoryBar" aria-label="Repository and release selection">
+  <div class="repository-bar-inner">
+    <div class="repository-active"><span class="repository-caption">Active listener</span><strong id="activeRepositoryLabel">Loading configuration…</strong><span id="repositoryModeBadge" class="repository-mode" data-mode="live">Live · following active</span></div>
+    <div class="repository-select-field"><label for="repositorySelect">Repository &amp; branch</label><select id="repositorySelect"><option value="active">Follow active repository</option></select></div>
+    <div class="repository-build-field"><label for="repositoryBuild">Build</label><select id="repositoryBuild"><option value="">Latest release</option></select></div>
+    <button id="activateRepository" type="button" class="repository-activate" disabled>Activate selected repository</button>
+  </div>
+  <p id="repositoryStatus" role="status" aria-live="polite">Loading repository history…</p>
+</section>
 <main id="executiveView" class="executive-view" aria-labelledby="execTitle">
   <section class="exec-hero">
     <div class="exec-hero-copy">
@@ -9,7 +18,7 @@
       <p>Vulnerability management, software composition and authenticity, export control…</p>
     </div>
     <div class="exec-current" id="execCurrent" data-tone="idle" role="status" aria-live="polite" aria-atomic="true">
-      <span class="exec-current-label">Current release</span>
+      <span class="exec-current-label" id="execCurrentLabel">Current release</span>
       <strong id="execStatus">Connecting…</strong>
       <span id="execMessage">Waiting for the live pipeline.</span>
     </div>
@@ -98,9 +107,9 @@
 <section id="overview" class="dashboard-section dashboard-overview" aria-labelledby="overview-heading">
 <header class="dashboard-section-heading"><h2 id="overview-heading">Overview</h2></header>
 <div id="liveOverview">
-  <div class="crumb">Workspace / Secure software / Live release</div>
-  <div class="pagehead"><div><div class="eyebrow"><span class="status-dot"></span> LIVE RELEASE</div><h1>Secure Software Distribution Pipeline</h1><p>Push code in the developer terminal and monitor the actual release pipeline.</p></div><button class="secondary" id="refreshLive" type="button">Refresh</button></div>
-  <section class="panel pipeline-panel"><div class="panel-heading"><div><h2>Live release progression</h2><div class="muted">Real Jenkins stage markers</div></div><span class="pill neutral" id="liveWorkflowBadge">Waiting</span></div><div class="pipeline-track" id="liveStages"></div><div class="progressline"><div class="progressbg"><div id="liveProgress"></div></div><span id="liveProgressText">Waiting for a push</span></div></section>
+  <div class="crumb" id="liveCrumb">Workspace / Secure software / Live release</div>
+  <div class="pagehead"><div><div class="eyebrow" id="liveOverviewMode"><span class="status-dot"></span> LIVE RELEASE</div><h1>Secure Software Distribution Pipeline</h1><p id="liveOverviewDescription">Push code in the developer terminal and monitor the actual release pipeline.</p></div><button class="secondary" id="refreshLive" type="button">Refresh</button></div>
+  <section class="panel pipeline-panel"><div class="panel-heading"><div><h2 id="liveProgressHeading">Live release progression</h2><div class="muted">Real Jenkins stage markers</div></div><span class="pill neutral" id="liveWorkflowBadge">Waiting</span></div><div class="pipeline-track" id="liveStages"></div><div class="progressline"><div class="progressbg"><div id="liveProgress"></div></div><span id="liveProgressText">Waiting for a push</span></div></section>
   <h2 class="status-monitoring-heading" id="live-status-monitoring-heading">Status monitoring panels</h2>
   <div class="metrics" role="group" aria-labelledby="live-status-monitoring-heading">
     <section class="metric"><div class="metric-top">Listener</div><div class="metric-value" id="liveListenerMetric">Checking</div><div class="metric-sub" id="liveListenerMetricSub">Waiting for status</div></section>
@@ -116,12 +125,12 @@
 <section id="workflow-monitoring" class="dashboard-section dashboard-monitoring" aria-labelledby="monitoring-heading">
 <header class="dashboard-section-heading"><h2 id="monitoring-heading">Workflow monitoring</h2></header>
 <div id="live-release" class="gridpanels live-grid">
-  <section class="panel"><div class="panel-heading"><div class="panel-title"><span class="windowicon jicon">J</span><div><h2>Jenkins controller — live</h2><div class="muted">secure-firmware-live-release</div></div></div><span class="pill neutral" id="liveJobBadge">Checking</span></div>
+  <section class="panel"><div class="panel-heading"><div class="panel-title"><span class="windowicon jicon">J</span><div><h2 id="liveJenkinsHeading">Jenkins controller — live</h2><div class="muted">secure-firmware-live-release</div></div></div><span class="pill neutral" id="liveJobBadge">Checking</span></div>
   <div class="subheader"><span id="liveJobRef" class="muted">Waiting for a successful GitHub push</span><a class="textbtn" id="liveBuildGithubLink" target="_blank" rel="noopener" hidden>GitHub run ↗</a><a class="textbtn" id="liveJenkinsLink" target="_blank" rel="noopener">Live Jenkins build ↗</a></div>
   <div class="terminal-help" id="liveJobStage" aria-live="polite">Waiting for the live job.</div>
   <pre id="liveJenkinsConsole" class="live-console">No live build events yet.</pre>
   <div class="panel-footer"><span class="muted">Sanitized stage and API events</span><a class="textbtn" id="liveFullConsole" target="_blank" rel="noopener">Full Jenkins console ↗</a></div></section>
-  <section class="panel"><div class="panel-heading"><div class="panel-title"><span class="windowicon apiicon">↔</span><div><h2>API activity — live</h2><div class="muted">Actual SODIACS and PRiSM responses</div></div></div><span id="liveApiCount" class="pill neutral">0 calls</span></div>
+  <section class="panel"><div class="panel-heading"><div class="panel-title"><span class="windowicon apiicon">↔</span><div><h2 id="liveAPIHeading">API activity — live</h2><div class="muted">Actual SODIACS and PRiSM responses</div></div></div><span id="liveApiCount" class="pill neutral">0 calls</span></div>
   <div id="liveApiLog" class="live-api-table"><div class="empty">No real vendor calls yet.</div></div>
   <div class="panel-footer live-report-footer"><span class="muted">Archived evidence</span><div id="liveReports" tabindex="-1">No reports archived yet.</div></div></section>
 </div>
@@ -142,7 +151,7 @@
 <section id="jenkins" class="panel"><div class="panel-heading"><div class="panel-title"><span class="windowicon jicon">J</span><div><h2>Jenkins controller — simulation</h2><div class="muted" id="jenkinsJob">Local demo job</div></div></div><span class="pill neutral" id="jenkinsBadge">Disconnected</span></div><div class="subheader"><span id="jenkinsRunRef" class="muted">No active build</span><a class="textbtn" id="jenkinsOpen" target="_blank" rel="noopener">Open Jenkins ↗</a></div><pre id="jenkinsConsole" class="jenkins-log manual-console">Waiting for configured Jenkins.</pre><div class="panel-footer"><button class="textbtn" id="checkJenkins">Check connection</button><button class="textbtn" id="refreshJenkins">Refresh build</button></div></section>
 <section class="panel"><div class="panel-heading"><div class="panel-title"><span class="windowicon apiicon">↔</span><div><h2>API activity — simulation</h2><div class="muted">Synthetic vendor calls from real Jenkins logs</div></div></div><span id="apiCount" class="pill neutral">0 calls</span></div><div id="manualApiLog" class="manual-console api-list"><div class="empty">No vendor calls yet.</div></div><div class="panel-footer"><span class="muted">No SODIACS or PRiSM requests are transmitted.</span></div></section>
 </div>
-<div id="liveCustomerNotice" class="customer-notification" role="status"><span class="notice-icon">●</span><div><b>Live customer release</b><div class="muted" id="liveCustomerText">No verified SODIACS publication. Real customer notification remains pending.</div></div><span class="pill neutral" id="liveCustomerBadge">Not published</span></div><div class="customer-notification" id="notificationIndicator" hidden role="status" aria-live="polite"><span id="notificationIcon" class="notice-icon">●</span><div><b id="notificationTitle">Waiting for simulated supplier publication</b><div class="muted" id="notificationText">The indicator updates only after the completed Jenkins demo publication. No email is sent.</div></div><span class="pill neutral" id="notificationBadge">Pending</span></div>
+<div id="liveCustomerNotice" class="customer-notification" role="status"><span class="notice-icon">●</span><div><b id="liveCustomerHeading">Live customer release</b><div class="muted" id="liveCustomerText">No verified SODIACS publication. Real customer notification remains pending.</div></div><span class="pill neutral" id="liveCustomerBadge">Not published</span></div><div class="customer-notification" id="notificationIndicator" hidden role="status" aria-live="polite"><span id="notificationIcon" class="notice-icon">●</span><div><b id="notificationTitle">Waiting for simulated supplier publication</b><div class="muted" id="notificationText">The indicator updates only after the completed Jenkins demo publication. No email is sent.</div></div><span class="pill neutral" id="notificationBadge">Pending</span></div>
 </section>
 <div class="details-terminal-grid">
 <section id="developer" class="dashboard-section dashboard-developer" aria-labelledby="developer-heading">

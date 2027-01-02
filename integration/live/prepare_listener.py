@@ -12,7 +12,7 @@ import tempfile
 
 from common import (DOCKER_JENKINS_URL, LiveError,
                     local_jenkins_url, read_config, require, secret_path,
-                    token, validate_target, target_from_config, state_target)
+                    token, validate_target, target_from_config, state_target, select_target_state)
 from listen import now, save
 
 def private_dir(path, *, create=False):
@@ -58,22 +58,9 @@ def validate_state(path):
     return data
 
 def select_target(old,target,*,switch=False):
-    if old is None:
-        return {"target":target.as_dict(),"since":now(),"runs":{}},False
-    previous=state_target(old)
-    if previous==target:
-        # Stamp legacy state without moving its original watermark or run IDs.
-        return {**old,"target":target.as_dict()},False
-    require(switch,"Repository or branch changed; stop listener and Jenkins, then use --switch-target")
-    inactive=list(old.get("inactive_targets",[]))
-    incoming=next((item for item in inactive if state_target(item)==target),None)
-    inactive=[item for item in inactive if state_target(item)!=target]
-    inactive.append({"target":previous.as_dict(),"since":old["since"],"runs":old["runs"]})
-    # A switch is deliberately forward-only. Do not ingest pushes completed
-    # while a target was not selected, and retain all previously seen run IDs.
-    result={"target":target.as_dict(),"since":now(),
-            "runs":incoming["runs"] if incoming else {},"inactive_targets":inactive}
-    return result,True
+    if old is not None and state_target(old)!=target:
+        require(switch,"Repository or branch changed; stop listener and Jenkins, then use --switch-target")
+    return select_target_state(old,target,now(),switch=switch)
 
 def write_private(path, value):
     with path.open("x",encoding="utf-8") as f:

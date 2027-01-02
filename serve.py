@@ -150,13 +150,14 @@ class DemoHandler(SimpleHTTPRequestHandler):
             return
         try:
             params=parse_qs(query,keep_blank_values=True,max_num_fields=4)
-            if set(params)!={"build","path"} or any(len(v)!=1 for v in params.values()):
+            if set(params) not in ({"build","path"},{"build","path","target"}) or any(len(v)!=1 for v in params.values()):
                 raise ValueError()
         except ValueError:
             self._json({"error":"Specify one live build and one evidence file"},400)
             return
         try:
-            name,mime,raw=self.server.bridge.live_evidence(params["build"][0],params["path"][0])
+            args=(params["build"][0],params["path"][0])
+            name,mime,raw=self.server.bridge.live_evidence(*args,params["target"][0]) if "target" in params else self.server.bridge.live_evidence(*args)
         except Exception as exc:
             self._error(exc)
             return
@@ -182,11 +183,19 @@ class DemoHandler(SimpleHTTPRequestHandler):
         elif p.path == "/api/jenkins/check":
             try: self._json(self.server.bridge.check())
             except Exception as exc: self._error(exc)
+        elif p.path == "/api/repositories":
+            try: self._json(self.server.bridge.repositories())
+            except Exception as exc: self._error(exc)
         elif p.path == "/api/listener/status":
-            g=self.server.config.data["github"]
-            self._json(listener_status(target=((g["account"]+"/"+g["repository"]).lower(),g["branch"])))
+            try: self._json(listener_status(target=self.server.bridge._live_target()))
+            except Exception as exc: self._error(exc)
         elif p.path == "/api/jenkins/live-status":
-            try: self._json(self.server.bridge.live_status())
+            try:
+                params=parse_qs(p.query,keep_blank_values=True,max_num_fields=2)
+                if set(params) not in (set(),{"target"},{"target","build"}) or any(len(v)!=1 for v in params.values()):
+                    raise EvidenceError("Invalid repository or build selection")
+                self._json(self.server.bridge.live_status(build=params.get("build",[None])[0],target_id=params.get("target",[None])[0]))
+            except ValueError: self._json({"error":"Invalid repository or build selection"},400)
             except Exception as exc: self._error(exc)
         elif p.path == "/api/jenkins/live-evidence":
             self._live_evidence(p.query)
@@ -211,7 +220,8 @@ class DemoHandler(SimpleHTTPRequestHandler):
         if not self._allowed_host() or self.headers.get("Origin") not in self.server.config.data["dashboard"]["allowed_origins"]:
             self._json({"error":"Local origin required"},403)
             return
-        if urlsplit(self.path).path != "/api/jenkins/start":
+        route=urlsplit(self.path).path
+        if route not in ("/api/jenkins/start","/api/repositories/activate"):
             self._json({"error":"Unknown API endpoint"},404)
             return
         if self.headers.get_content_type() != "application/json":
@@ -221,11 +231,18 @@ class DemoHandler(SimpleHTTPRequestHandler):
             size=int(self.headers.get("Content-Length",0))
             if not 0 < size <= 4096: raise ValueError()
             data=json.loads(self.rfile.read(size))
-            if not isinstance(data,dict) or set(data)!={"scenario","commit_sha"}: raise ValueError()
+            expected={"scenario","commit_sha"} if route=="/api/jenkins/start" else {"target","from"}
+            if not isinstance(data,dict) or set(data)!=expected: raise ValueError()
         except (ValueError, TypeError):
             self._json({"error":"Invalid request"},400)
             return
-        try: self._json(self.server.bridge.start(data["scenario"],data["commit_sha"]),201)
+        try:
+            if route=="/api/repositories/activate":
+                if self.headers.get("Sec-Fetch-Site") not in (None,"same-origin"):
+                    self._json({"error":"Local origin required"},403)
+                else:
+                    self._json(self.server.bridge.request_activation(data["target"],data["from"]),202)
+            else: self._json(self.server.bridge.start(data["scenario"],data["commit_sha"]),201)
         except Exception as exc: self._error(exc)
 
     def log_message(self, fmt, *args):
